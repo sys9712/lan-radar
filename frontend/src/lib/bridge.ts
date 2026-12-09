@@ -1,0 +1,204 @@
+import type {
+  AlertEvent,
+  DashboardSummary,
+  Host,
+  NetworkInterface,
+  ScanConfig,
+  ScanProgress,
+} from '../types/lan';
+
+declare global {
+  interface Window {
+    go?: {
+      main?: {
+        App?: {
+          GetInterfaces(): Promise<NetworkInterface[]>;
+          GetHosts(): Promise<Host[]>;
+          GetSummary(): Promise<DashboardSummary>;
+          GetConfig(): Promise<ScanConfig>;
+          SaveConfig(cfg: ScanConfig): Promise<ScanConfig>;
+          StartScan(cidr: string, portPreset: string, customPorts: string): Promise<void>;
+          StopScan(): Promise<void>;
+          DeepScanHost(hostID: string, preset: string, customPorts: string): Promise<Host>;
+          UpdateHostMeta(hostID: string, customName: string, note: string): Promise<Host>;
+          DeleteHost(hostID: string): Promise<void>;
+          GetAlerts(): Promise<AlertEvent[]>;
+          MarkAlertRead(alertID: string): Promise<void>;
+          MarkAllAlertsRead(): Promise<void>;
+          ClearAlerts(): Promise<void>;
+          ExportReport(format: string): Promise<string>;
+          SaveReportToFile(format: string): Promise<string>;
+        };
+      };
+    };
+    runtime?: {
+      EventsOn(eventName: string, callback: (...data: unknown[]) => void): () => void;
+    };
+  }
+}
+
+function getApp() {
+  return window.go?.main?.App;
+}
+
+export function isWailsRuntime(): boolean {
+  return Boolean(getApp());
+}
+
+export const api = {
+  async getInterfaces(): Promise<NetworkInterface[]> {
+    const app = getApp();
+    if (!app) {
+      return [
+        {
+          name: 'eth0',
+          ip: '192.168.1.100',
+          cidr: '192.168.1.0/24',
+          subnet: '192.168.1.100/24',
+          mac: '00:15:5D:01:02:03',
+          isDefault: true,
+        },
+      ];
+    }
+    return (await app.GetInterfaces()) ?? [];
+  },
+
+  async getHosts(): Promise<Host[]> {
+    const app = getApp();
+    if (!app) return [];
+    return (await app.GetHosts()) ?? [];
+  },
+
+  async getSummary(): Promise<DashboardSummary> {
+    const app = getApp();
+    if (!app) {
+      return {
+        onlineHosts: 0,
+        totalHosts: 0,
+        avgRttMs: 0,
+        totalOpenPorts: 0,
+        unreadAlerts: 0,
+        lastScanAt: 0,
+        nextScanAt: 0,
+      };
+    }
+    return app.GetSummary();
+  },
+
+  async getConfig(): Promise<ScanConfig> {
+    const app = getApp();
+    if (!app) {
+      return {
+        cidr: '192.168.1.0/24',
+        portPreset: 'top25',
+        customPorts: '22,80,443,445,3389,8080',
+        concurrency: 64,
+        timeoutMs: 800,
+        autoIntervalMin: 0,
+        enableOsNotify: true,
+        notifyNewDevice: true,
+        notifyOffline: true,
+        notifyPortChange: true,
+        notifyIpChange: true,
+      };
+    }
+    return app.GetConfig();
+  },
+
+  async saveConfig(cfg: ScanConfig): Promise<ScanConfig> {
+    const app = getApp();
+    if (!app) return cfg;
+    return app.SaveConfig(cfg);
+  },
+
+  async startScan(cidr: string, portPreset: string, customPorts: string): Promise<void> {
+    const app = getApp();
+    if (!app) return;
+    return app.StartScan(cidr, portPreset, customPorts);
+  },
+
+  async stopScan(): Promise<void> {
+    const app = getApp();
+    if (!app) return;
+    return app.StopScan();
+  },
+
+  async deepScanHost(hostID: string, preset: string, customPorts: string): Promise<Host | null> {
+    const app = getApp();
+    if (!app) return null;
+    return app.DeepScanHost(hostID, preset, customPorts);
+  },
+
+  async updateHostMeta(hostID: string, customName: string, note: string): Promise<Host | null> {
+    const app = getApp();
+    if (!app) return null;
+    return app.UpdateHostMeta(hostID, customName, note);
+  },
+
+  async deleteHost(hostID: string): Promise<void> {
+    const app = getApp();
+    if (!app) return;
+    return app.DeleteHost(hostID);
+  },
+
+  async getAlerts(): Promise<AlertEvent[]> {
+    const app = getApp();
+    if (!app) return [];
+    return (await app.GetAlerts()) ?? [];
+  },
+
+  async markAlertRead(alertID: string): Promise<void> {
+    const app = getApp();
+    if (!app) return;
+    return app.MarkAlertRead(alertID);
+  },
+
+  async markAllAlertsRead(): Promise<void> {
+    const app = getApp();
+    if (!app) return;
+    return app.MarkAllAlertsRead();
+  },
+
+  async clearAlerts(): Promise<void> {
+    const app = getApp();
+    if (!app) return;
+    return app.ClearAlerts();
+  },
+
+  async exportReport(format: 'csv' | 'json'): Promise<string> {
+    const app = getApp();
+    if (!app) return '';
+    return app.ExportReport(format);
+  },
+
+  async saveReportToFile(format: 'csv' | 'json'): Promise<string> {
+    const app = getApp();
+    if (!app) return '';
+    return app.SaveReportToFile(format);
+  },
+
+  onScanProgress(cb: (p: ScanProgress) => void): () => void {
+    if (!window.runtime?.EventsOn) return () => {};
+    return window.runtime.EventsOn('scan:progress', (data) => cb(data as ScanProgress));
+  },
+
+  onHostsUpdated(cb: (hosts: Host[]) => void): () => void {
+    if (!window.runtime?.EventsOn) return () => {};
+    return window.runtime.EventsOn('hosts:updated', (data) => cb((data as Host[]) ?? []));
+  },
+
+  onSummaryUpdated(cb: (summary: DashboardSummary) => void): () => void {
+    if (!window.runtime?.EventsOn) return () => {};
+    return window.runtime.EventsOn('summary:updated', (data) => cb(data as DashboardSummary));
+  },
+
+  onNewAlerts(cb: (alerts: AlertEvent[]) => void): () => void {
+    if (!window.runtime?.EventsOn) return () => {};
+    return window.runtime.EventsOn('alerts:new', (data) => cb((data as AlertEvent[]) ?? []));
+  },
+
+  onScanError(cb: (msg: string) => void): () => void {
+    if (!window.runtime?.EventsOn) return () => {};
+    return window.runtime.EventsOn('scan:error', (data) => cb(String(data ?? '')));
+  },
+};

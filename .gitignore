@@ -1,0 +1,16 @@
+# Build outputs
+build/bin/
+frontend/dist/
+frontend/node_modules/
+
+# OS & Editor
+.DS_Store
+Thumbs.db
+*.swp
+.idea/
+.vscode/
+
+# Local databases
+*.db
+*.db-wal
+*.db-shm

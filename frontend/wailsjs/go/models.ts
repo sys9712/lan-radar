@@ -1,0 +1,215 @@
+export namespace model {
+	
+	export class AlertEvent {
+	    id: string;
+	    type: string;
+	    hostId: string;
+	    ip: string;
+	    mac: string;
+	    hostname: string;
+	    title: string;
+	    message: string;
+	    details: string;
+	    timestamp: number;
+	    read: boolean;
+	
+	    static createFrom(source: any = {}) {
+	        return new AlertEvent(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.id = source["id"];
+	        this.type = source["type"];
+	        this.hostId = source["hostId"];
+	        this.ip = source["ip"];
+	        this.mac = source["mac"];
+	        this.hostname = source["hostname"];
+	        this.title = source["title"];
+	        this.message = source["message"];
+	        this.details = source["details"];
+	        this.timestamp = source["timestamp"];
+	        this.read = source["read"];
+	    }
+	}
+	export class DashboardSummary {
+	    onlineHosts: number;
+	    totalHosts: number;
+	    avgRttMs: number;
+	    totalOpenPorts: number;
+	    unreadAlerts: number;
+	    lastScanAt: number;
+	    nextScanAt: number;
+	
+	    static createFrom(source: any = {}) {
+	        return new DashboardSummary(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.onlineHosts = source["onlineHosts"];
+	        this.totalHosts = source["totalHosts"];
+	        this.avgRttMs = source["avgRttMs"];
+	        this.totalOpenPorts = source["totalOpenPorts"];
+	        this.unreadAlerts = source["unreadAlerts"];
+	        this.lastScanAt = source["lastScanAt"];
+	        this.nextScanAt = source["nextScanAt"];
+	    }
+	}
+	export class PortInfo {
+	    port: number;
+	    protocol: string;
+	    service: string;
+	    banner: string;
+	    risk: string;
+	    lastSeen: number;
+	
+	    static createFrom(source: any = {}) {
+	        return new PortInfo(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.port = source["port"];
+	        this.protocol = source["protocol"];
+	        this.service = source["service"];
+	        this.banner = source["banner"];
+	        this.risk = source["risk"];
+	        this.lastSeen = source["lastSeen"];
+	    }
+	}
+	export class LatencySample {
+	    timestamp: number;
+	    rttMs: number;
+	    lossPct: number;
+	
+	    static createFrom(source: any = {}) {
+	        return new LatencySample(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.timestamp = source["timestamp"];
+	        this.rttMs = source["rttMs"];
+	        this.lossPct = source["lossPct"];
+	    }
+	}
+	export class Host {
+	    id: string;
+	    ip: string;
+	    mac: string;
+	    hostname: string;
+	    vendor: string;
+	    customName: string;
+	    note: string;
+	    online: boolean;
+	    rttMs: number;
+	    minRttMs: number;
+	    maxRttMs: number;
+	    lossPct: number;
+	    latencyHistory: LatencySample[];
+	    ports: PortInfo[];
+	    firstSeen: number;
+	    lastSeen: number;
+	
+	    static createFrom(source: any = {}) {
+	        return new Host(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.id = source["id"];
+	        this.ip = source["ip"];
+	        this.mac = source["mac"];
+	        this.hostname = source["hostname"];
+	        this.vendor = source["vendor"];
+	        this.customName = source["customName"];
+	        this.note = source["note"];
+	        this.online = source["online"];
+	        this.rttMs = source["rttMs"];
+	        this.minRttMs = source["minRttMs"];
+	        this.maxRttMs = source["maxRttMs"];
+	        this.lossPct = source["lossPct"];
+	        this.latencyHistory = this.convertValues(source["latencyHistory"], LatencySample);
+	        this.ports = this.convertValues(source["ports"], PortInfo);
+	        this.firstSeen = source["firstSeen"];
+	        this.lastSeen = source["lastSeen"];
+	    }
+	
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
+	}
+	
+	export class NetworkInterface {
+	    name: string;
+	    ip: string;
+	    cidr: string;
+	    subnet: string;
+	    mac: string;
+	    isDefault: boolean;
+	
+	    static createFrom(source: any = {}) {
+	        return new NetworkInterface(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.name = source["name"];
+	        this.ip = source["ip"];
+	        this.cidr = source["cidr"];
+	        this.subnet = source["subnet"];
+	        this.mac = source["mac"];
+	        this.isDefault = source["isDefault"];
+	    }
+	}
+	
+	export class ScanConfig {
+	    cidr: string;
+	    portPreset: string;
+	    customPorts: string;
+	    concurrency: number;
+	    timeoutMs: number;
+	    autoIntervalMin: number;
+	    enableOsNotify: boolean;
+	    notifyNewDevice: boolean;
+	    notifyOffline: boolean;
+	    notifyPortChange: boolean;
+	    notifyIpChange: boolean;
+	
+	    static createFrom(source: any = {}) {
+	        return new ScanConfig(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.cidr = source["cidr"];
+	        this.portPreset = source["portPreset"];
+	        this.customPorts = source["customPorts"];
+	        this.concurrency = source["concurrency"];
+	        this.timeoutMs = source["timeoutMs"];
+	        this.autoIntervalMin = source["autoIntervalMin"];
+	        this.enableOsNotify = source["enableOsNotify"];
+	        this.notifyNewDevice = source["notifyNewDevice"];
+	        this.notifyOffline = source["notifyOffline"];
+	        this.notifyPortChange = source["notifyPortChange"];
+	        this.notifyIpChange = source["notifyIpChange"];
+	    }
+	}
+
+}
+

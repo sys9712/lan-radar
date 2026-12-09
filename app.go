@@ -1,0 +1,504 @@
+package main
+
+import (
+	"context"
+	"fmt"
+	"math"
+	"os"
+	"sort"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/sys9712/lan-radar/internal/model"
+	"github.com/sys9712/lan-radar/internal/monitor"
+	"github.com/sys9712/lan-radar/internal/network"
+	"github.com/sys9712/lan-radar/internal/scanner"
+	"github.com/sys9712/lan-radar/internal/store"
+	"github.com/wailsapp/wails/v2/pkg/runtime"
+)
+
+// App is the Wails backend controller bound to the React frontend.
+type App struct {
+	ctx        context.Context
+	mu         sync.Mutex
+	engine     *scanner.Engine
+	store      *store.Store
+	scheduler  *monitor.Scheduler
+	config     model.ScanConfig
+	hosts      map[string]model.Host
+	lastScanAt int64
+	scanCancel context.CancelFunc
+	scanning   bool
+}
+
+// NewApp initializes the App controller.
+func NewApp() *App {
+	return &App{
+		engine: scanner.NewEngine(),
+		hosts:  make(map[string]model.Host),
+	}
+}
+
+// startup is called by Wails when the application starts.
+func (a *App) startup(ctx context.Context) {
+	a.ctx = ctx
+
+	dbPath, err := store.DefaultDBPath()
+	if err == nil {
+		if st, err := store.Open(dbPath); err == nil {
+			a.store = st
+			if cfg, err := st.LoadConfig(); err == nil {
+				a.config = cfg
+			} else {
+				a.config = model.DefaultScanConfig()
+			}
+			if list, err := st.LoadHosts(); err == nil {
+				for _, h := range list {
+					a.hosts[h.ID] = h
+				}
+			}
+		}
+	}
+
+	if a.store == nil {
+		a.config = model.DefaultScanConfig()
+	}
+
+	// Auto-populate default CIDR from local active interface if unset.
+	if a.config.CIDR == "" {
+		if ifaces, err := network.ListInterfaces(); err == nil && len(ifaces) > 0 {
+			a.config.CIDR = ifaces[0].CIDR
+		} else {
+			a.config.CIDR = "192.168.1.0/24"
+		}
+	}
+
+	a.scheduler = monitor.NewScheduler(func() {
+		cfg := a.GetConfig()
+		_ = a.StartScan(cfg.CIDR, cfg.PortPreset, cfg.CustomPorts)
+	})
+	if a.config.AutoIntervalMin > 0 {
+		a.scheduler.SetInterval(a.config.AutoIntervalMin)
+	}
+}
+
+// shutdown cleans up active scans, scheduler, and SQLite.
+func (a *App) shutdown(ctx context.Context) {
+	a.StopScan()
+	if a.scheduler != nil {
+		a.scheduler.Stop()
+	}
+	if a.store != nil {
+		_ = a.store.Close()
+	}
+}
+
+func (a *App) emitEvent(name string, data interface{}) {
+	if a.ctx != nil {
+		runtime.EventsEmit(a.ctx, name, data)
+	}
+}
+
+// GetInterfaces returns active local IPv4 network interfaces.
+func (a *App) GetInterfaces() ([]model.NetworkInterface, error) {
+	return network.ListInterfaces()
+}
+
+// GetHosts returns all tracked hosts sorted by online status then IP.
+func (a *App) GetHosts() []model.Host {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.sortedHostsLocked()
+}
+
+func (a *App) sortedHostsLocked() []model.Host {
+	list := make([]model.Host, 0, len(a.hosts))
+	for _, h := range a.hosts {
+		if h.Ports == nil {
+			h.Ports = []model.PortInfo{}
+		}
+		if h.LatencyHistory == nil {
+			h.LatencyHistory = []model.LatencySample{}
+		}
+		list = append(list, h)
+	}
+	sort.Slice(list, func(i, j int) bool {
+		if list[i].Online != list[j].Online {
+			return list[i].Online
+		}
+		return network.CompareIP(list[i].IP, list[j].IP) < 0
+	})
+	return list
+}
+
+// GetSummary returns aggregated LAN KPI metrics.
+func (a *App) GetSummary() model.DashboardSummary {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+
+	var (
+		onlineCount int
+		rttSum      float64
+		rttSamples  int
+		openPorts   int
+	)
+	for _, h := range a.hosts {
+		if h.Online {
+			onlineCount++
+			if h.RTTMs > 0 {
+				rttSum += h.RTTMs
+				rttSamples++
+			}
+			openPorts += len(h.Ports)
+		}
+	}
+	avgRTT := 0.0
+	if rttSamples > 0 {
+		avgRTT = math.Round((rttSum/float64(rttSamples))*100) / 100
+	}
+
+	unread := 0
+	if a.store != nil {
+		if alerts, err := a.store.ListAlerts(200); err == nil {
+			for _, ev := range alerts {
+				if !ev.Read {
+					unread++
+				}
+			}
+		}
+	}
+
+	nextScan := int64(0)
+	if a.scheduler != nil {
+		nextScan = a.scheduler.NextScanAt()
+	}
+
+	return model.DashboardSummary{
+		OnlineHosts:    onlineCount,
+		TotalHosts:     len(a.hosts),
+		AvgRTTMs:       avgRTT,
+		TotalOpenPorts: openPorts,
+		UnreadAlerts:   unread,
+		LastScanAt:     a.lastScanAt,
+		NextScanAt:     nextScan,
+	}
+}
+
+// GetConfig returns the current scan and notification settings.
+func (a *App) GetConfig() model.ScanConfig {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.config
+}
+
+// SaveConfig validates, persists, and applies updated scan/scheduler settings.
+func (a *App) SaveConfig(cfg model.ScanConfig) (model.ScanConfig, error) {
+	if cfg.Concurrency <= 0 {
+		cfg.Concurrency = 64
+	}
+	if cfg.Concurrency > 128 {
+		cfg.Concurrency = 128
+	}
+	if cfg.TimeoutMs < 200 {
+		cfg.TimeoutMs = 200
+	}
+	if cfg.TimeoutMs > 5000 {
+		cfg.TimeoutMs = 5000
+	}
+	if cfg.PortPreset == "" {
+		cfg.PortPreset = "top25"
+	}
+
+	a.mu.Lock()
+	a.config = cfg
+	a.mu.Unlock()
+
+	if a.store != nil {
+		if err := a.store.SaveConfig(cfg); err != nil {
+			return cfg, err
+		}
+	}
+	if a.scheduler != nil {
+		a.scheduler.SetInterval(cfg.AutoIntervalMin)
+	}
+	a.emitEvent("summary:updated", a.GetSummary())
+	return cfg, nil
+}
+
+// StartScan begins an asynchronous two-stage LAN scan and streams progress via Wails events.
+func (a *App) StartScan(cidr, portPreset, customPorts string) error {
+	a.mu.Lock()
+	if a.scanning {
+		a.mu.Unlock()
+		return fmt.Errorf("掃描正在進行中")
+	}
+
+	cfg := a.config
+	if strings.TrimSpace(cidr) != "" {
+		cfg.CIDR = strings.TrimSpace(cidr)
+	}
+	if strings.TrimSpace(portPreset) != "" {
+		cfg.PortPreset = strings.TrimSpace(portPreset)
+	}
+	if strings.TrimSpace(customPorts) != "" {
+		cfg.CustomPorts = strings.TrimSpace(customPorts)
+	}
+
+	// Validate CIDR and port spec before launching goroutine.
+	if _, err := network.ParseTargetIPs(cfg.CIDR); err != nil {
+		a.mu.Unlock()
+		return err
+	}
+	if _, err := scanner.ResolvePorts(cfg.PortPreset, cfg.CustomPorts); err != nil {
+		a.mu.Unlock()
+		return err
+	}
+
+	a.config = cfg
+	if a.store != nil {
+		_ = a.store.SaveConfig(cfg)
+	}
+
+	scanCtx, cancel := context.WithCancel(context.Background())
+	a.scanCancel = cancel
+	a.scanning = true
+	a.mu.Unlock()
+
+	go func() {
+		defer func() {
+			a.mu.Lock()
+			a.scanning = false
+			a.scanCancel = nil
+			a.mu.Unlock()
+		}()
+
+		scanned, err := a.engine.ScanSubnet(scanCtx, cfg, func(p model.ScanProgress) {
+			a.emitEvent("scan:progress", p)
+		})
+		if err != nil {
+			a.emitEvent("scan:progress", model.ScanProgress{
+				Scanning: false,
+				Phase:    "idle",
+				Message:  "掃描已中止",
+			})
+			if scanCtx.Err() == nil {
+				a.emitEvent("scan:error", err.Error())
+			}
+			return
+		}
+
+		now := time.Now()
+		a.mu.Lock()
+		merged, alerts := monitor.ComputeDiff(a.hosts, scanned, cfg, now)
+		nextMap := make(map[string]model.Host, len(merged))
+		for _, h := range merged {
+			nextMap[h.ID] = h
+		}
+		a.hosts = nextMap
+		a.lastScanAt = now.UnixMilli()
+		a.mu.Unlock()
+
+		if a.store != nil {
+			_ = a.store.SaveHosts(merged)
+			_ = a.store.SaveAlerts(alerts)
+		}
+
+		a.emitEvent("hosts:updated", merged)
+		a.emitEvent("summary:updated", a.GetSummary())
+
+		if len(alerts) > 0 {
+			a.emitEvent("alerts:new", alerts)
+			if cfg.EnableOSNotify {
+				if len(alerts) == 1 {
+					monitor.NotifyDesktop("LAN Radar — "+alerts[0].Title, alerts[0].Message)
+				} else {
+					monitor.NotifyDesktop(
+						fmt.Sprintf("LAN Radar — 偵測到 %d 項網路異動", len(alerts)),
+						alerts[0].Message,
+					)
+				}
+			}
+		}
+	}()
+
+	return nil
+}
+
+// StopScan cancels an in-progress subnet scan.
+func (a *App) StopScan() {
+	a.mu.Lock()
+	cancel := a.scanCancel
+	a.mu.Unlock()
+	if cancel != nil {
+		cancel()
+	}
+}
+
+// DeepScanHost runs an on-demand port and latency scan on a single host (e.g. Top 100 or custom).
+func (a *App) DeepScanHost(hostID, preset, customPorts string) (model.Host, error) {
+	a.mu.Lock()
+	h, ok := a.hosts[hostID]
+	timeoutMs := a.config.TimeoutMs
+	a.mu.Unlock()
+	if !ok {
+		return model.Host{}, fmt.Errorf("找不到主機 %s", hostID)
+	}
+
+	pr, ports, err := a.engine.DeepScanHost(context.Background(), h.IP, preset, customPorts, timeoutMs)
+	if err != nil {
+		return model.Host{}, err
+	}
+
+	nowMs := model.NowUnixMs()
+	a.mu.Lock()
+	cur := a.hosts[hostID]
+	cur.Online = pr.Alive
+	if pr.Alive {
+		cur.RTTMs = pr.AvgMs
+		cur.MinRTTMs = pr.MinMs
+		cur.MaxRTTMs = pr.MaxMs
+		cur.LossPct = pr.LossPct
+		cur.LastSeen = nowMs
+	} else {
+		cur.LossPct = 100
+	}
+	cur.Ports = ports
+	if cur.Ports == nil {
+		cur.Ports = []model.PortInfo{}
+	}
+	cur.LatencyHistory = append(cur.LatencyHistory, model.LatencySample{
+		Timestamp: nowMs,
+		RTTMs:     cur.RTTMs,
+		LossPct:   cur.LossPct,
+	})
+	if len(cur.LatencyHistory) > monitor.MaxLatencyHistory {
+		cur.LatencyHistory = cur.LatencyHistory[len(cur.LatencyHistory)-monitor.MaxLatencyHistory:]
+	}
+	a.hosts[hostID] = cur
+	allHosts := a.sortedHostsLocked()
+	a.mu.Unlock()
+
+	if a.store != nil {
+		_ = a.store.SaveHosts([]model.Host{cur})
+	}
+	a.emitEvent("hosts:updated", allHosts)
+	a.emitEvent("summary:updated", a.GetSummary())
+	return cur, nil
+}
+
+// UpdateHostMeta saves custom alias and note for a tracked host.
+func (a *App) UpdateHostMeta(hostID, customName, note string) (model.Host, error) {
+	a.mu.Lock()
+	h, ok := a.hosts[hostID]
+	if !ok {
+		a.mu.Unlock()
+		return model.Host{}, fmt.Errorf("找不到主機 %s", hostID)
+	}
+	h.CustomName = strings.TrimSpace(customName)
+	h.Note = strings.TrimSpace(note)
+	a.hosts[hostID] = h
+	allHosts := a.sortedHostsLocked()
+	a.mu.Unlock()
+
+	if a.store != nil {
+		if err := a.store.UpdateHostMeta(hostID, h.CustomName, h.Note); err != nil {
+			return h, err
+		}
+	}
+	a.emitEvent("hosts:updated", allHosts)
+	return h, nil
+}
+
+// DeleteHost removes a host from the known devices list.
+func (a *App) DeleteHost(hostID string) error {
+	a.mu.Lock()
+	delete(a.hosts, hostID)
+	allHosts := a.sortedHostsLocked()
+	a.mu.Unlock()
+
+	if a.store != nil {
+		if err := a.store.DeleteHost(hostID); err != nil {
+			return err
+		}
+	}
+	a.emitEvent("hosts:updated", allHosts)
+	a.emitEvent("summary:updated", a.GetSummary())
+	return nil
+}
+
+// GetAlerts returns recent alert events ordered newest-first.
+func (a *App) GetAlerts() []model.AlertEvent {
+	if a.store == nil {
+		return []model.AlertEvent{}
+	}
+	list, err := a.store.ListAlerts(200)
+	if err != nil {
+		return []model.AlertEvent{}
+	}
+	return list
+}
+
+// MarkAlertRead marks a single alert as read.
+func (a *App) MarkAlertRead(alertID string) error {
+	if a.store == nil {
+		return nil
+	}
+	err := a.store.MarkAlertRead(alertID)
+	a.emitEvent("summary:updated", a.GetSummary())
+	return err
+}
+
+// MarkAllAlertsRead marks all alerts as read.
+func (a *App) MarkAllAlertsRead() error {
+	if a.store == nil {
+		return nil
+	}
+	err := a.store.MarkAllAlertsRead()
+	a.emitEvent("summary:updated", a.GetSummary())
+	return err
+}
+
+// ClearAlerts deletes all stored alert history.
+func (a *App) ClearAlerts() error {
+	if a.store == nil {
+		return nil
+	}
+	err := a.store.ClearAlerts()
+	a.emitEvent("summary:updated", a.GetSummary())
+	return err
+}
+
+// ExportReport generates a CSV or JSON report string.
+func (a *App) ExportReport(format string) (string, error) {
+	hosts := a.GetHosts()
+	switch strings.ToLower(strings.TrimSpace(format)) {
+	case "csv":
+		return store.ExportCSV(hosts)
+	case "json":
+		return store.ExportJSON(hosts)
+	default:
+		return "", fmt.Errorf("unsupported export format %q", format)
+	}
+}
+
+// SaveReportToFile opens a native OS Save dialog and writes the CSV or JSON report.
+func (a *App) SaveReportToFile(format string) (string, error) {
+	content, err := a.ExportReport(format)
+	if err != nil {
+		return "", err
+	}
+	ext := strings.ToLower(strings.TrimSpace(format))
+	defaultName := fmt.Sprintf("lan-radar-%s.%s", time.Now().Format("20060102-150405"), ext)
+	path, err := runtime.SaveFileDialog(a.ctx, runtime.SaveDialogOptions{
+		DefaultFilename: defaultName,
+		Title:           "匯出內網掃描報表",
+	})
+	if err != nil || path == "" {
+		return "", err
+	}
+	if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+		return "", err
+	}
+	return path, nil
+}

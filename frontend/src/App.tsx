@@ -1,0 +1,399 @@
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { api, isWailsRuntime } from './lib/bridge';
+import type {
+  AlertEvent,
+  DashboardSummary,
+  Host,
+  NavTab,
+  NetworkInterface,
+  ScanConfig,
+  ScanProgress,
+} from './types/lan';
+import { TopBar } from './components/TopBar';
+import { Sidebar } from './components/Sidebar';
+import { KpiStrip } from './components/KpiStrip';
+import { DeviceTable, type DeviceFilter } from './components/DeviceTable';
+import { HostDrawer } from './components/HostDrawer';
+import { PortsView } from './components/PortsView';
+import { AlertsView } from './components/AlertsView';
+import { SettingsView } from './components/SettingsView';
+
+interface ToastMsg {
+  id: string;
+  title: string;
+  body: string;
+}
+
+const DEFAULT_CONFIG: ScanConfig = {
+  cidr: '192.168.1.0/24',
+  portPreset: 'top25',
+  customPorts: '22,80,443,445,3389,8080',
+  concurrency: 64,
+  timeoutMs: 800,
+  autoIntervalMin: 0,
+  enableOsNotify: true,
+  notifyNewDevice: true,
+  notifyOffline: true,
+  notifyPortChange: true,
+  notifyIpChange: true,
+};
+
+const DEFAULT_SUMMARY: DashboardSummary = {
+  onlineHosts: 0,
+  totalHosts: 0,
+  avgRttMs: 0,
+  totalOpenPorts: 0,
+  unreadAlerts: 0,
+  lastScanAt: 0,
+  nextScanAt: 0,
+};
+
+const IDLE_PROGRESS: ScanProgress = {
+  scanning: false,
+  phase: 'idle',
+  current: 0,
+  total: 0,
+  percent: 0,
+  message: '',
+  onlineFound: 0,
+};
+
+export function App() {
+  const [theme, setTheme] = useState<'dark' | 'light'>('dark');
+  const [activeTab, setActiveTab] = useState<NavTab>('devices');
+  const [interfaces, setInterfaces] = useState<NetworkInterface[]>([]);
+  const [config, setConfig] = useState<ScanConfig>(DEFAULT_CONFIG);
+  const [hosts, setHosts] = useState<Host[]>([]);
+  const [summary, setSummary] = useState<DashboardSummary>(DEFAULT_SUMMARY);
+  const [alerts, setAlerts] = useState<AlertEvent[]>([]);
+  const [progress, setProgress] = useState<ScanProgress>(IDLE_PROGRESS);
+
+  const [selectedHostId, setSelectedHostId] = useState<string | null>(null);
+  const [searchQuery, setSearchQuery] = useState('');
+  const [deviceFilter, setDeviceFilter] = useState<DeviceFilter>('all');
+  const [toasts, setToasts] = useState<ToastMsg[]>([]);
+
+  const searchInputRef = useRef<HTMLInputElement | null>(null);
+
+  const pushToast = useCallback((title: string, body: string) => {
+    const id = `${Date.now()}-${Math.random()}`;
+    setToasts((prev) => [...prev.slice(-2), { id, title, body }]);
+    window.setTimeout(() => {
+      setToasts((prev) => prev.filter((t) => t.id !== id));
+    }, 4200);
+  }, []);
+
+  useEffect(() => {
+    document.documentElement.setAttribute('data-theme', theme);
+  }, [theme]);
+
+  // Initial load from Go backend
+  useEffect(() => {
+    let active = true;
+    (async () => {
+      try {
+        const [ifaces, cfg, hostList, sum, alertList] = await Promise.all([
+          api.getInterfaces(),
+          api.getConfig(),
+          api.getHosts(),
+          api.getSummary(),
+          api.getAlerts(),
+        ]);
+        if (!active) return;
+        setInterfaces(ifaces);
+        setConfig(cfg);
+        setHosts(hostList);
+        setSummary(sum);
+        setAlerts(alertList);
+      } catch (err) {
+        pushToast('初始化失敗', String(err));
+      }
+    })();
+
+    const offProgress = api.onScanProgress((p) => setProgress(p));
+    const offHosts = api.onHostsUpdated((list) => setHosts(list));
+    const offSummary = api.onSummaryUpdated((sum) => setSummary(sum));
+    const offAlerts = api.onNewAlerts((newEvents) => {
+      setAlerts((prev) => [...newEvents, ...prev].slice(0, 200));
+      if (newEvents.length === 1) {
+        pushToast(newEvents[0].title, newEvents[0].message);
+      } else if (newEvents.length > 1) {
+        pushToast(`偵測到 ${newEvents.length} 項網路異動`, newEvents[0].message);
+      }
+    });
+    const offError = api.onScanError((msg) => {
+      if (msg) pushToast('掃描發生錯誤', msg);
+    });
+
+    return () => {
+      active = false;
+      offProgress();
+      offHosts();
+      offSummary();
+      offAlerts();
+      offError();
+    };
+  }, [pushToast]);
+
+  const handleStartScan = useCallback(async () => {
+    try {
+      await api.startScan(config.cidr, config.portPreset, config.customPorts);
+    } catch (err) {
+      pushToast('無法啟動掃描', String(err));
+    }
+  }, [config.cidr, config.portPreset, config.customPorts, pushToast]);
+
+  const handleStopScan = useCallback(async () => {
+    await api.stopScan();
+  }, []);
+
+  // Global keyboard shortcuts (Ctrl/Cmd+K, Ctrl/Cmd+R, Esc, Up/Down in device table)
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      const mod = e.metaKey || e.ctrlKey;
+      if (mod && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        setActiveTab('devices');
+        window.setTimeout(() => searchInputRef.current?.focus(), 20);
+        return;
+      }
+      if (mod && e.key.toLowerCase() === 'r') {
+        e.preventDefault();
+        if (progress.scanning) {
+          void handleStopScan();
+        } else {
+          void handleStartScan();
+        }
+        return;
+      }
+      if (e.key === 'Escape') {
+        if (selectedHostId) {
+          setSelectedHostId(null);
+        } else if (searchQuery) {
+          setSearchQuery('');
+        }
+        return;
+      }
+      if (
+        activeTab === 'devices' &&
+        (e.key === 'ArrowDown' || e.key === 'ArrowUp') &&
+        document.activeElement?.tagName !== 'INPUT' &&
+        document.activeElement?.tagName !== 'TEXTAREA' &&
+        hosts.length > 0
+      ) {
+        e.preventDefault();
+        const idx = hosts.findIndex((h) => h.id === selectedHostId);
+        if (e.key === 'ArrowDown') {
+          const next = idx < 0 ? 0 : Math.min(hosts.length - 1, idx + 1);
+          setSelectedHostId(hosts[next].id);
+        } else {
+          const prev = idx <= 0 ? 0 : idx - 1;
+          setSelectedHostId(hosts[prev].id);
+        }
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [activeTab, hosts, selectedHostId, searchQuery, progress.scanning, handleStartScan, handleStopScan]);
+
+  const handleSaveConfig = async (next: ScanConfig) => {
+    try {
+      const saved = await api.saveConfig(next);
+      setConfig(saved);
+      pushToast('設定已儲存', '新的掃描與通知設定已生效');
+    } catch (err) {
+      pushToast('儲存設定失敗', String(err));
+    }
+  };
+
+  const handleAutoIntervalChange = async (minutes: number) => {
+    const next = { ...config, autoIntervalMin: minutes };
+    setConfig(next);
+    try {
+      const saved = await api.saveConfig(next);
+      setConfig(saved);
+      const sum = await api.getSummary();
+      setSummary(sum);
+    } catch (err) {
+      pushToast('更新自動掃描失敗', String(err));
+    }
+  };
+
+  const handleSaveHostMeta = async (hostId: string, customName: string, note: string) => {
+    try {
+      await api.updateHostMeta(hostId, customName, note);
+      pushToast('已儲存裝置備註', customName || '備註已更新');
+    } catch (err) {
+      pushToast('儲存失敗', String(err));
+    }
+  };
+
+  const handleDeepScanHost = async (hostId: string, preset: string, customPorts: string) => {
+    try {
+      const updated = await api.deepScanHost(hostId, preset, customPorts);
+      if (updated) {
+        pushToast(
+          '單機深度掃描完成',
+          `${updated.ip} 偵測到 ${updated.ports.length} 個開放 Port`
+        );
+      }
+    } catch (err) {
+      pushToast('深度掃描失敗', String(err));
+    }
+  };
+
+  const handleDeleteHost = async (hostId: string) => {
+    try {
+      await api.deleteHost(hostId);
+      setSelectedHostId(null);
+      pushToast('已移除裝置紀錄', '該主機已從已知裝置清單刪除');
+    } catch (err) {
+      pushToast('移除失敗', String(err));
+    }
+  };
+
+  const handleMarkAlertRead = async (alertId: string) => {
+    await api.markAlertRead(alertId);
+    setAlerts((prev) => prev.map((a) => (a.id === alertId ? { ...a, read: true } : a)));
+  };
+
+  const handleMarkAllRead = async () => {
+    await api.markAllAlertsRead();
+    setAlerts((prev) => prev.map((a) => ({ ...a, read: true })));
+  };
+
+  const handleClearAlerts = async () => {
+    await api.clearAlerts();
+    setAlerts([]);
+  };
+
+  const handleExport = async (format: 'csv' | 'json') => {
+    try {
+      if (isWailsRuntime()) {
+        const savedPath = await api.saveReportToFile(format);
+        if (savedPath) {
+          pushToast('報表匯出成功', `已儲存至 ${savedPath}`);
+        }
+        return;
+      }
+      const content = await api.exportReport(format);
+      const blob = new Blob([content], {
+        type: format === 'csv' ? 'text/csv;charset=utf-8' : 'application/json',
+      });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `lan-radar-report.${format}`;
+      a.click();
+      URL.revokeObjectURL(url);
+    } catch (err) {
+      pushToast('匯出失敗', String(err));
+    }
+  };
+
+  const handleInspectHost = (hostId: string) => {
+    setActiveTab('devices');
+    setSelectedHostId(hostId);
+  };
+
+  const selectedHost = hosts.find((h) => h.id === selectedHostId) ?? null;
+
+  return (
+    <div className="app-shell">
+      <TopBar
+        interfaces={interfaces}
+        config={config}
+        progress={progress}
+        nextScanAt={summary.nextScanAt}
+        theme={theme}
+        onToggleTheme={() => setTheme((t) => (t === 'dark' ? 'light' : 'dark'))}
+        onCidrChange={(cidr) => setConfig((c) => ({ ...c, cidr }))}
+        onPortPresetChange={(portPreset) => setConfig((c) => ({ ...c, portPreset }))}
+        onAutoIntervalChange={handleAutoIntervalChange}
+        onStartScan={handleStartScan}
+        onStopScan={handleStopScan}
+      />
+
+      <div className="app-body">
+        <Sidebar
+          activeTab={activeTab}
+          unreadAlerts={summary.unreadAlerts}
+          lastScanAt={summary.lastScanAt}
+          onSelectTab={setActiveTab}
+        />
+
+        <main className="main-content">
+          {activeTab === 'devices' && (
+            <>
+              <KpiStrip
+                summary={summary}
+                onClickAlerts={() => setActiveTab('alerts')}
+              />
+              <div className="split-view">
+                <DeviceTable
+                  hosts={hosts}
+                  selectedHostId={selectedHostId}
+                  searchQuery={searchQuery}
+                  filter={deviceFilter}
+                  scanning={progress.scanning}
+                  searchInputRef={searchInputRef}
+                  onSearchChange={setSearchQuery}
+                  onFilterChange={setDeviceFilter}
+                  onSelectHost={(id) =>
+                    setSelectedHostId((prev) => (prev === id ? null : id))
+                  }
+                  onStartScan={handleStartScan}
+                />
+                {selectedHost && (
+                  <HostDrawer
+                    host={selectedHost}
+                    defaultCustomPorts={config.customPorts}
+                    onClose={() => setSelectedHostId(null)}
+                    onSaveMeta={handleSaveHostMeta}
+                    onDeepScan={handleDeepScanHost}
+                    onDelete={handleDeleteHost}
+                  />
+                )}
+              </div>
+            </>
+          )}
+
+          {activeTab === 'ports' && (
+            <PortsView hosts={hosts} onInspectHost={handleInspectHost} />
+          )}
+
+          {activeTab === 'alerts' && (
+            <AlertsView
+              alerts={alerts}
+              onMarkRead={handleMarkAlertRead}
+              onMarkAllRead={handleMarkAllRead}
+              onClearAll={handleClearAlerts}
+              onInspectHost={handleInspectHost}
+            />
+          )}
+
+          {activeTab === 'settings' && (
+            <SettingsView
+              config={config}
+              onSaveConfig={handleSaveConfig}
+              onExport={handleExport}
+            />
+          )}
+        </main>
+      </div>
+
+      {toasts.length > 0 && (
+        <div className="toast-stack" aria-live="polite">
+          {toasts.map((t) => (
+            <div key={t.id} className="toast-item">
+              <div style={{ fontWeight: 600 }}>{t.title}</div>
+              <div style={{ color: 'var(--text-secondary)', marginTop: '2px' }}>{t.body}</div>
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+export default App;

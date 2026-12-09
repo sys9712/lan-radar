@@ -1,0 +1,100 @@
+export interface NetworkInterface {
+  name: string;
+  ip: string;
+  cidr: string;
+  subnet: string;
+  mac: string;
+  isDefault: boolean;
+}
+
+export interface PortInfo {
+  port: number;
+  protocol: string;
+  service: string;
+  banner: string;
+  risk: 'normal' | 'sensitive';
+  lastSeen: number;
+}
+
+export interface LatencySample {
+  timestamp: number;
+  rttMs: number;
+  lossPct: number;
+}
+
+export interface Host {
+  id: string;
+  ip: string;
+  mac: string;
+  hostname: string;
+  vendor: string;
+  customName: string;
+  note: string;
+  online: boolean;
+  rttMs: number;
+  minRttMs: number;
+  maxRttMs: number;
+  lossPct: number;
+  latencyHistory: LatencySample[];
+  ports: PortInfo[];
+  firstSeen: number;
+  lastSeen: number;
+}
+
+export type AlertType =
+  | 'NEW_DEVICE'
+  | 'IP_CHANGED'
+  | 'HOST_OFFLINE'
+  | 'HOST_ONLINE'
+  | 'PORT_OPENED'
+  | 'PORT_CLOSED';
+
+export interface AlertEvent {
+  id: string;
+  type: AlertType;
+  hostId: string;
+  ip: string;
+  mac: string;
+  hostname: string;
+  title: string;
+  message: string;
+  details: string;
+  timestamp: number;
+  read: boolean;
+}
+
+export interface ScanConfig {
+  cidr: string;
+  portPreset: 'top25' | 'top100' | 'custom';
+  customPorts: string;
+  concurrency: number;
+  timeoutMs: number;
+  autoIntervalMin: number;
+  enableOsNotify: boolean;
+  notifyNewDevice: boolean;
+  notifyOffline: boolean;
+  notifyPortChange: boolean;
+  notifyIpChange: boolean;
+}
+
+export interface ScanProgress {
+  scanning: boolean;
+  phase: 'idle' | 'discovering' | 'ports' | 'finalizing';
+  current: number;
+  total: number;
+  percent: number;
+  message: string;
+  onlineFound: number;
+}
+
+export interface DashboardSummary {
+  onlineHosts: number;
+  totalHosts: number;
+  avgRttMs: number;
+  totalOpenPorts: number;
+  unreadAlerts: number;
+  lastScanAt: number;
+  nextScanAt: number;
+}
+
+export type NavTab = 'devices' | 'ports' | 'alerts' | 'settings';
