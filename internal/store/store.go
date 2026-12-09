@@ -70,6 +70,10 @@ CREATE TABLE IF NOT EXISTS hosts (
 	mac TEXT NOT NULL DEFAULT '',
 	hostname TEXT NOT NULL DEFAULT '',
 	vendor TEXT NOT NULL DEFAULT '',
+	device_type TEXT NOT NULL DEFAULT 'unknown',
+	custom_device_type TEXT NOT NULL DEFAULT '',
+	trusted INTEGER NOT NULL DEFAULT 0,
+	discovery_info TEXT NOT NULL DEFAULT '',
 	custom_name TEXT NOT NULL DEFAULT '',
 	note TEXT NOT NULL DEFAULT '',
 	online INTEGER NOT NULL DEFAULT 0,
@@ -104,8 +108,21 @@ CREATE TABLE IF NOT EXISTS settings (
 	value TEXT NOT NULL
 );
 `
-	_, err := s.db.Exec(schema)
-	return err
+	if _, err := s.db.Exec(schema); err != nil {
+		return err
+	}
+
+	// Backward-compatible migrations for v1 databases.
+	alterStatements := []string{
+		`ALTER TABLE hosts ADD COLUMN device_type TEXT NOT NULL DEFAULT 'unknown'`,
+		`ALTER TABLE hosts ADD COLUMN custom_device_type TEXT NOT NULL DEFAULT ''`,
+		`ALTER TABLE hosts ADD COLUMN trusted INTEGER NOT NULL DEFAULT 0`,
+		`ALTER TABLE hosts ADD COLUMN discovery_info TEXT NOT NULL DEFAULT ''`,
+	}
+	for _, stmt := range alterStatements {
+		_, _ = s.db.Exec(stmt)
+	}
+	return nil
 }
 
 // LoadHosts retrieves all known hosts from SQLite.
@@ -114,7 +131,8 @@ func (s *Store) LoadHosts() ([]model.Host, error) {
 	defer s.mu.Unlock()
 
 	rows, err := s.db.Query(`
-		SELECT id, ip, mac, hostname, vendor, custom_name, note, online,
+		SELECT id, ip, mac, hostname, vendor, device_type, custom_device_type, trusted, discovery_info,
+		       custom_name, note, online,
 		       rtt_ms, min_rtt_ms, max_rtt_ms, loss_pct,
 		       latency_json, ports_json, first_seen, last_seen
 		FROM hosts
@@ -128,17 +146,24 @@ func (s *Store) LoadHosts() ([]model.Host, error) {
 	for rows.Next() {
 		var (
 			h           model.Host
+			devType     string
+			customDev   string
+			trustedInt  int
 			onlineInt   int
 			latencyJSON string
 			portsJSON   string
 		)
 		if err := rows.Scan(
-			&h.ID, &h.IP, &h.MAC, &h.Hostname, &h.Vendor, &h.CustomName, &h.Note, &onlineInt,
+			&h.ID, &h.IP, &h.MAC, &h.Hostname, &h.Vendor, &devType, &customDev, &trustedInt, &h.DiscoveryInfo,
+			&h.CustomName, &h.Note, &onlineInt,
 			&h.RTTMs, &h.MinRTTMs, &h.MaxRTTMs, &h.LossPct,
 			&latencyJSON, &portsJSON, &h.FirstSeen, &h.LastSeen,
 		); err != nil {
 			return nil, err
 		}
+		h.DeviceType = model.DeviceType(devType)
+		h.CustomDeviceType = model.DeviceType(customDev)
+		h.Trusted = trustedInt == 1
 		h.Online = onlineInt == 1
 		_ = json.Unmarshal([]byte(latencyJSON), &h.LatencyHistory)
 		_ = json.Unmarshal([]byte(portsJSON), &h.Ports)
@@ -166,15 +191,20 @@ func (s *Store) SaveHosts(hosts []model.Host) error {
 
 	stmt, err := tx.Prepare(`
 		INSERT INTO hosts (
-			id, ip, mac, hostname, vendor, custom_name, note, online,
+			id, ip, mac, hostname, vendor, device_type, custom_device_type, trusted, discovery_info,
+			custom_name, note, online,
 			rtt_ms, min_rtt_ms, max_rtt_ms, loss_pct,
 			latency_json, ports_json, first_seen, last_seen
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(id) DO UPDATE SET
 			ip = excluded.ip,
 			mac = excluded.mac,
 			hostname = excluded.hostname,
 			vendor = excluded.vendor,
+			device_type = excluded.device_type,
+			custom_device_type = excluded.custom_device_type,
+			trusted = excluded.trusted,
+			discovery_info = excluded.discovery_info,
 			custom_name = excluded.custom_name,
 			note = excluded.note,
 			online = excluded.online,
@@ -199,8 +229,17 @@ func (s *Store) SaveHosts(hosts []model.Host) error {
 		if h.Online {
 			onlineInt = 1
 		}
+		trustedInt := 0
+		if h.Trusted {
+			trustedInt = 1
+		}
+		devType := string(h.DeviceType)
+		if devType == "" {
+			devType = string(model.DeviceUnknown)
+		}
 		if _, err := stmt.Exec(
-			h.ID, h.IP, h.MAC, h.Hostname, h.Vendor, h.CustomName, h.Note, onlineInt,
+			h.ID, h.IP, h.MAC, h.Hostname, h.Vendor, devType, string(h.CustomDeviceType), trustedInt, h.DiscoveryInfo,
+			h.CustomName, h.Note, onlineInt,
 			h.RTTMs, h.MinRTTMs, h.MaxRTTMs, h.LossPct,
 			string(latBytes), string(portBytes), h.FirstSeen, h.LastSeen,
 		); err != nil {
@@ -210,13 +249,31 @@ func (s *Store) SaveHosts(hosts []model.Host) error {
 	return tx.Commit()
 }
 
-// UpdateHostMeta updates user-editable CustomName and Note fields for a host.
-func (s *Store) UpdateHostMeta(hostID, customName, note string) error {
+// UpdateHostMeta updates user-editable metadata (alias, note, custom device type, trusted status).
+func (s *Store) UpdateHostMeta(hostID, customName, note, customDeviceType string, trusted bool) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	_, err := s.db.Exec(`UPDATE hosts SET custom_name = ?, note = ? WHERE id = ?`,
-		strings.TrimSpace(customName), strings.TrimSpace(note), hostID)
+	trustedInt := 0
+	if trusted {
+		trustedInt = 1
+	}
+	_, err := s.db.Exec(
+		`UPDATE hosts SET custom_name = ?, note = ?, custom_device_type = ?, trusted = ? WHERE id = ?`,
+		strings.TrimSpace(customName),
+		strings.TrimSpace(note),
+		strings.TrimSpace(customDeviceType),
+		trustedInt,
+		hostID,
+	)
+	return err
+}
+
+// TrustAllHosts marks every currently tracked host as trusted.
+func (s *Store) TrustAllHosts() error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	_, err := s.db.Exec(`UPDATE hosts SET trusted = 1`)
 	return err
 }
 
@@ -263,7 +320,6 @@ func (s *Store) SaveAlerts(alerts []model.AlertEvent) error {
 			return err
 		}
 	}
-	// Keep at most 500 most recent alerts.
 	_, _ = tx.Exec(`DELETE FROM alerts WHERE id NOT IN (SELECT id FROM alerts ORDER BY timestamp DESC LIMIT 500)`)
 	return tx.Commit()
 }
@@ -366,7 +422,7 @@ func (s *Store) SaveConfig(cfg model.ScanConfig) error {
 func ExportCSV(hosts []model.Host) (string, error) {
 	var buf bytes.Buffer
 	w := csv.NewWriter(&buf)
-	header := []string{"Status", "IP", "Hostname", "CustomName", "MAC", "Vendor", "RTT(ms)", "Loss(%)", "OpenPorts", "Note"}
+	header := []string{"Status", "Trusted", "DeviceType", "IP", "Hostname", "CustomName", "MAC", "Vendor", "RTT(ms)", "Loss(%)", "OpenPorts", "DiscoveryInfo", "Note"}
 	if err := w.Write(header); err != nil {
 		return "", err
 	}
@@ -375,12 +431,18 @@ func ExportCSV(hosts []model.Host) (string, error) {
 		if h.Online {
 			status = "Online"
 		}
+		trusted := "Unknown"
+		if h.Trusted {
+			trusted = "Trusted"
+		}
 		portParts := make([]string, 0, len(h.Ports))
 		for _, p := range h.Ports {
 			portParts = append(portParts, fmt.Sprintf("%d/%s", p.Port, p.Service))
 		}
 		row := []string{
 			status,
+			trusted,
+			string(h.EffectiveDeviceType()),
 			h.IP,
 			h.Hostname,
 			h.CustomName,
@@ -389,6 +451,7 @@ func ExportCSV(hosts []model.Host) (string, error) {
 			strconv.FormatFloat(h.RTTMs, 'f', 2, 64),
 			strconv.FormatFloat(h.LossPct, 'f', 1, 64),
 			strings.Join(portParts, "; "),
+			h.DiscoveryInfo,
 			h.Note,
 		}
 		if err := w.Write(row); err != nil {

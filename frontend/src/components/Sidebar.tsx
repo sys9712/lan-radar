@@ -1,4 +1,4 @@
-import { Bell, Monitor, Network, Settings } from 'lucide-react';
+import { Bell, Grid, Monitor, Network, Settings } from 'lucide-react';
 import type { NavTab } from '../types/lan';
 
 interface SidebarProps {
@@ -16,6 +16,7 @@ export function Sidebar({
 }: SidebarProps) {
   const items: Array<{ id: NavTab; label: string; icon: typeof Monitor; badge?: number }> = [
     { id: 'devices', label: '裝置總覽', icon: Monitor },
+    { id: 'map', label: '網路地圖', icon: Grid },
     { id: 'ports', label: 'Port 與服務', icon: Network },
     { id: 'alerts', label: '變動與告警', icon: Bell, badge: unreadAlerts },
     { id: 'settings', label: '設定與匯出', icon: Settings },

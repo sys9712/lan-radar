@@ -4,10 +4,12 @@
 
 ## 核心功能
 
-- **自動網段偵測與主機探索**：自動偵測本機活躍網卡與 CIDR，透過系統 Ping + TCP 複合探測（突破阻擋 ICMP 的防火牆）與跨平台 ARP 表解析，取得 IP、MAC 位址、主機名稱（Reverse DNS + NetBIOS）與內建 OUI 網卡廠商。
-- **兩段式 Port 掃描與服務識別**：全網掃描自動對在線主機掃描 Top 25 常用 Port 並進行輕量 Banner 識別；點擊主機詳情可一鍵對單機進行深度掃描（Top 100 或自訂 Port 區間），並於「Port 與服務總覽」依埠號反查全內網服務。
-- **網路健康監控**：量測每台主機的平均 / 最小 / 最大 Ping 延遲 (ms) 與封包遺失率 (%)，並保留歷史取樣繪製即時延遲折線圖 (Sparkline)。
-- **MAC 主鍵追蹤與變動告警**：以 MAC 為主鍵（無 MAC 時退回 IP），支援 DHCP 換 IP 保留裝置別名與備註；定時自動掃描可即時偵測 `NEW_DEVICE`、`IP_CHANGED`、`HOST_OFFLINE`、`HOST_ONLINE`、`PORT_OPENED`、`PORT_CLOSED`，並透過程式內告警與 OS 原生桌面通知提醒。
+- **自動網段偵測與主機探索**：自動偵測本機活躍網卡與 CIDR，透過系統 Ping + TCP 複合探測（突破阻擋 ICMP 的防火牆）、UDP ARP 強制喚醒、mDNS (Bonjour) / SSDP (UPnP) 與 NetBIOS 探索，取得 IP、MAC 位址、主機名稱、協定資訊與內建 OUI 網卡廠商。
+- **設備種類自動推斷**：綜合閘道特徵、OUI 廠商、開放 Port、Banner 與 mDNS/SSDP 資訊，自動識別路由器、NAS、伺服器/VM、Windows、Mac、手機/平板、印表機、攝影機與 IoT 設備，並支援手動覆寫與類型篩選。
+- **兩段式 Port 掃描與服務識別**：全網掃描自動對在線主機掃描 Top 25 常用 Port，抓取 HTTP 網頁 `<title>` 與 HTTPS TLS 憑證 CN / 到期日；點擊主機詳情可一鍵進行單機深度掃描（Top 100 或自訂區間），並可於「Port 與服務總覽」依埠號反查全內網服務。
+- **網路地圖視覺化**：提供 **254 格 IP 網段佔用矩陣**（一眼看穿 `.1–.254` 空閒/佔用/高延遲/陌生設備）與 **互動式星狀拓撲圖** 一鍵切換。
+- **網管快捷操作與診斷**：支援一鍵開啟 Web 管理頁、**Wake-on-LAN (WoL) 遠端開機**、單機 **每秒即時連續 Ping 診斷**，以及一鍵複製 SSH / RDP / SMB 連線指令。
+- **可信任白名單與變動告警**：以 MAC 為主鍵追蹤裝置與自訂備註，支援一鍵信任白名單與陌生設備高亮警示；定時自動掃描可偵測 `NEW_DEVICE`、`IP_CHANGED`、`HOST_OFFLINE`、`HOST_ONLINE`、`PORT_OPENED`、`PORT_CLOSED` 並透過程式內與 OS 原生桌面通知提醒。
 - **報表匯出**：一鍵匯出 CSV / JSON 內網資產與狀態報表。
 
 ## 本機開發與建置

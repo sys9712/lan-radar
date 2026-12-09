@@ -2,6 +2,22 @@ package model
 
 import "time"
 
+// DeviceType categorizes a discovered LAN host.
+type DeviceType string
+
+const (
+	DeviceRouter  DeviceType = "router"
+	DeviceNAS     DeviceType = "nas"
+	DeviceServer  DeviceType = "server"
+	DeviceWindows DeviceType = "windows"
+	DeviceMac     DeviceType = "mac"
+	DeviceMobile  DeviceType = "mobile"
+	DevicePrinter DeviceType = "printer"
+	DeviceCamera  DeviceType = "camera"
+	DeviceIoT     DeviceType = "iot"
+	DeviceUnknown DeviceType = "unknown"
+)
+
 // NetworkInterface represents a local IPv4 network interface and its subnet.
 type NetworkInterface struct {
 	Name      string `json:"name"`
@@ -12,14 +28,18 @@ type NetworkInterface struct {
 	IsDefault bool   `json:"isDefault"`
 }
 
-// PortInfo describes an open TCP port and its detected service/banner.
+// PortInfo describes an open TCP port and its detected service/banner/HTTP/TLS metadata.
 type PortInfo struct {
-	Port     int    `json:"port"`
-	Protocol string `json:"protocol"`
-	Service  string `json:"service"`
-	Banner   string `json:"banner"`
-	Risk     string `json:"risk"` // "normal" | "sensitive"
-	LastSeen int64  `json:"lastSeen"`
+	Port         int    `json:"port"`
+	Protocol     string `json:"protocol"`
+	Service      string `json:"service"`
+	Banner       string `json:"banner"`
+	HTTPTitle    string `json:"httpTitle,omitempty"`
+	TLSCN        string `json:"tlsCn,omitempty"`
+	TLSExpiresAt int64  `json:"tlsExpiresAt,omitempty"`
+	TLSExpiring  bool   `json:"tlsExpiring,omitempty"`
+	Risk         string `json:"risk"` // "normal" | "sensitive"
+	LastSeen     int64  `json:"lastSeen"`
 }
 
 // LatencySample records a point-in-time RTT and packet loss measurement.
@@ -29,24 +49,49 @@ type LatencySample struct {
 	LossPct   float64 `json:"lossPct"`
 }
 
+// LivePingSample is streamed once per second during single-host live ping diagnostics.
+type LivePingSample struct {
+	HostID    string  `json:"hostId"`
+	IP        string  `json:"ip"`
+	Seq       int     `json:"seq"`
+	Alive     bool    `json:"alive"`
+	RTTMs     float64 `json:"rttMs"`
+	Timestamp int64   `json:"timestamp"`
+}
+
 // Host represents a tracked LAN device keyed primarily by MAC address (fallback to IP).
 type Host struct {
-	ID             string          `json:"id"`
-	IP             string          `json:"ip"`
-	MAC            string          `json:"mac"`
-	Hostname       string          `json:"hostname"`
-	Vendor         string          `json:"vendor"`
-	CustomName     string          `json:"customName"`
-	Note           string          `json:"note"`
-	Online         bool            `json:"online"`
-	RTTMs          float64         `json:"rttMs"`
-	MinRTTMs       float64         `json:"minRttMs"`
-	MaxRTTMs       float64         `json:"maxRttMs"`
-	LossPct        float64         `json:"lossPct"`
-	LatencyHistory []LatencySample `json:"latencyHistory"`
-	Ports          []PortInfo      `json:"ports"`
-	FirstSeen      int64           `json:"firstSeen"`
-	LastSeen       int64           `json:"lastSeen"`
+	ID               string          `json:"id"`
+	IP               string          `json:"ip"`
+	MAC              string          `json:"mac"`
+	Hostname         string          `json:"hostname"`
+	Vendor           string          `json:"vendor"`
+	DeviceType       DeviceType      `json:"deviceType"`
+	CustomDeviceType DeviceType      `json:"customDeviceType"`
+	Trusted          bool            `json:"trusted"`
+	DiscoveryInfo    string          `json:"discoveryInfo"`
+	CustomName       string          `json:"customName"`
+	Note             string          `json:"note"`
+	Online           bool            `json:"online"`
+	RTTMs            float64         `json:"rttMs"`
+	MinRTTMs         float64         `json:"minRttMs"`
+	MaxRTTMs         float64         `json:"maxRttMs"`
+	LossPct          float64         `json:"lossPct"`
+	LatencyHistory   []LatencySample `json:"latencyHistory"`
+	Ports            []PortInfo      `json:"ports"`
+	FirstSeen        int64           `json:"firstSeen"`
+	LastSeen         int64           `json:"lastSeen"`
+}
+
+// EffectiveDeviceType returns CustomDeviceType if set by user, otherwise auto-inferred DeviceType.
+func (h Host) EffectiveDeviceType() DeviceType {
+	if h.CustomDeviceType != "" {
+		return h.CustomDeviceType
+	}
+	if h.DeviceType != "" {
+		return h.DeviceType
+	}
+	return DeviceUnknown
 }
 
 // AlertType enumerates network change events.
@@ -123,6 +168,7 @@ type ScanProgress struct {
 type DashboardSummary struct {
 	OnlineHosts    int     `json:"onlineHosts"`
 	TotalHosts     int     `json:"totalHosts"`
+	UntrustedHosts int     `json:"untrustedHosts"`
 	AvgRTTMs       float64 `json:"avgRttMs"`
 	TotalOpenPorts int     `json:"totalOpenPorts"`
 	UnreadAlerts   int     `json:"unreadAlerts"`

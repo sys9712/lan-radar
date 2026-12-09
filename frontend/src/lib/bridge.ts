@@ -2,6 +2,7 @@ import type {
   AlertEvent,
   DashboardSummary,
   Host,
+  LivePingSample,
   NetworkInterface,
   ScanConfig,
   ScanProgress,
@@ -20,7 +21,18 @@ declare global {
           StartScan(cidr: string, portPreset: string, customPorts: string): Promise<void>;
           StopScan(): Promise<void>;
           DeepScanHost(hostID: string, preset: string, customPorts: string): Promise<Host>;
-          UpdateHostMeta(hostID: string, customName: string, note: string): Promise<Host>;
+          UpdateHostMeta(
+            hostID: string,
+            customName: string,
+            note: string,
+            customDeviceType: string,
+            trusted: boolean
+          ): Promise<Host>;
+          TrustAllHosts(): Promise<void>;
+          SendWakeOnLAN(hostID: string): Promise<void>;
+          OpenWebURL(rawURL: string): Promise<void>;
+          StartLivePing(hostID: string): Promise<void>;
+          StopLivePing(): Promise<void>;
           DeleteHost(hostID: string): Promise<void>;
           GetAlerts(): Promise<AlertEvent[]>;
           MarkAlertRead(alertID: string): Promise<void>;
@@ -75,6 +87,7 @@ export const api = {
       return {
         onlineHosts: 0,
         totalHosts: 0,
+        untrustedHosts: 0,
         avgRttMs: 0,
         totalOpenPorts: 0,
         unreadAlerts: 0,
@@ -129,10 +142,49 @@ export const api = {
     return app.DeepScanHost(hostID, preset, customPorts);
   },
 
-  async updateHostMeta(hostID: string, customName: string, note: string): Promise<Host | null> {
+  async updateHostMeta(
+    hostID: string,
+    customName: string,
+    note: string,
+    customDeviceType: string,
+    trusted: boolean
+  ): Promise<Host | null> {
     const app = getApp();
     if (!app) return null;
-    return app.UpdateHostMeta(hostID, customName, note);
+    return app.UpdateHostMeta(hostID, customName, note, customDeviceType, trusted);
+  },
+
+  async trustAllHosts(): Promise<void> {
+    const app = getApp();
+    if (!app) return;
+    return app.TrustAllHosts();
+  },
+
+  async sendWakeOnLAN(hostID: string): Promise<void> {
+    const app = getApp();
+    if (!app) return;
+    return app.SendWakeOnLAN(hostID);
+  },
+
+  async openWebURL(rawURL: string): Promise<void> {
+    const app = getApp();
+    if (!app) {
+      window.open(rawURL, '_blank', 'noopener,noreferrer');
+      return;
+    }
+    return app.OpenWebURL(rawURL);
+  },
+
+  async startLivePing(hostID: string): Promise<void> {
+    const app = getApp();
+    if (!app) return;
+    return app.StartLivePing(hostID);
+  },
+
+  async stopLivePing(): Promise<void> {
+    const app = getApp();
+    if (!app) return;
+    return app.StopLivePing();
   },
 
   async deleteHost(hostID: string): Promise<void> {
@@ -200,5 +252,10 @@ export const api = {
   onScanError(cb: (msg: string) => void): () => void {
     if (!window.runtime?.EventsOn) return () => {};
     return window.runtime.EventsOn('scan:error', (data) => cb(String(data ?? '')));
+  },
+
+  onLivePingSample(cb: (sample: LivePingSample) => void): () => void {
+    if (!window.runtime?.EventsOn) return () => {};
+    return window.runtime.EventsOn('ping:sample', (data) => cb(data as LivePingSample));
   },
 };

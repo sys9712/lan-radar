@@ -30,6 +30,7 @@ type App struct {
 	lastScanAt int64
 	scanCancel context.CancelFunc
 	scanning   bool
+	pingCancel context.CancelFunc
 }
 
 // NewApp initializes the App controller.
@@ -83,9 +84,10 @@ func (a *App) startup(ctx context.Context) {
 	}
 }
 
-// shutdown cleans up active scans, scheduler, and SQLite.
+// shutdown cleans up active scans, live pings, scheduler, and SQLite.
 func (a *App) shutdown(ctx context.Context) {
 	a.StopScan()
+	a.StopLivePing()
 	if a.scheduler != nil {
 		a.scheduler.Stop()
 	}
@@ -121,6 +123,9 @@ func (a *App) sortedHostsLocked() []model.Host {
 		if h.LatencyHistory == nil {
 			h.LatencyHistory = []model.LatencySample{}
 		}
+		if h.DeviceType == "" {
+			h.DeviceType = model.DeviceUnknown
+		}
 		list = append(list, h)
 	}
 	sort.Slice(list, func(i, j int) bool {
@@ -138,12 +143,16 @@ func (a *App) GetSummary() model.DashboardSummary {
 	defer a.mu.Unlock()
 
 	var (
-		onlineCount int
-		rttSum      float64
-		rttSamples  int
-		openPorts   int
+		onlineCount    int
+		untrustedCount int
+		rttSum         float64
+		rttSamples     int
+		openPorts      int
 	)
 	for _, h := range a.hosts {
+		if !h.Trusted {
+			untrustedCount++
+		}
 		if h.Online {
 			onlineCount++
 			if h.RTTMs > 0 {
@@ -177,6 +186,7 @@ func (a *App) GetSummary() model.DashboardSummary {
 	return model.DashboardSummary{
 		OnlineHosts:    onlineCount,
 		TotalHosts:     len(a.hosts),
+		UntrustedHosts: untrustedCount,
 		AvgRTTMs:       avgRTT,
 		TotalOpenPorts: openPorts,
 		UnreadAlerts:   unread,
@@ -245,7 +255,6 @@ func (a *App) StartScan(cidr, portPreset, customPorts string) error {
 		cfg.CustomPorts = strings.TrimSpace(customPorts)
 	}
 
-	// Validate CIDR and port spec before launching goroutine.
 	if _, err := network.ParseTargetIPs(cfg.CIDR); err != nil {
 		a.mu.Unlock()
 		return err
@@ -367,6 +376,7 @@ func (a *App) DeepScanHost(hostID, preset, customPorts string) (model.Host, erro
 	if cur.Ports == nil {
 		cur.Ports = []model.PortInfo{}
 	}
+	cur.DeviceType = scanner.ClassifyDevice(cur)
 	cur.LatencyHistory = append(cur.LatencyHistory, model.LatencySample{
 		Timestamp: nowMs,
 		RTTMs:     cur.RTTMs,
@@ -387,8 +397,8 @@ func (a *App) DeepScanHost(hostID, preset, customPorts string) (model.Host, erro
 	return cur, nil
 }
 
-// UpdateHostMeta saves custom alias and note for a tracked host.
-func (a *App) UpdateHostMeta(hostID, customName, note string) (model.Host, error) {
+// UpdateHostMeta saves custom alias, note, custom device type, and trusted status for a host.
+func (a *App) UpdateHostMeta(hostID, customName, note, customDeviceType string, trusted bool) (model.Host, error) {
 	a.mu.Lock()
 	h, ok := a.hosts[hostID]
 	if !ok {
@@ -397,17 +407,125 @@ func (a *App) UpdateHostMeta(hostID, customName, note string) (model.Host, error
 	}
 	h.CustomName = strings.TrimSpace(customName)
 	h.Note = strings.TrimSpace(note)
+	h.CustomDeviceType = model.DeviceType(strings.TrimSpace(customDeviceType))
+	h.Trusted = trusted
 	a.hosts[hostID] = h
 	allHosts := a.sortedHostsLocked()
 	a.mu.Unlock()
 
 	if a.store != nil {
-		if err := a.store.UpdateHostMeta(hostID, h.CustomName, h.Note); err != nil {
+		if err := a.store.UpdateHostMeta(hostID, h.CustomName, h.Note, string(h.CustomDeviceType), h.Trusted); err != nil {
 			return h, err
 		}
 	}
 	a.emitEvent("hosts:updated", allHosts)
+	a.emitEvent("summary:updated", a.GetSummary())
 	return h, nil
+}
+
+// TrustAllHosts marks every currently tracked host as trusted.
+func (a *App) TrustAllHosts() error {
+	a.mu.Lock()
+	for id, h := range a.hosts {
+		h.Trusted = true
+		a.hosts[id] = h
+	}
+	allHosts := a.sortedHostsLocked()
+	a.mu.Unlock()
+
+	if a.store != nil {
+		if err := a.store.TrustAllHosts(); err != nil {
+			return err
+		}
+	}
+	a.emitEvent("hosts:updated", allHosts)
+	a.emitEvent("summary:updated", a.GetSummary())
+	return nil
+}
+
+// SendWakeOnLAN broadcasts a WoL Magic Packet to wake a host by its MAC address.
+func (a *App) SendWakeOnLAN(hostID string) error {
+	a.mu.Lock()
+	h, ok := a.hosts[hostID]
+	a.mu.Unlock()
+	if !ok {
+		return fmt.Errorf("找不到主機 %s", hostID)
+	}
+	if h.MAC == "" {
+		return fmt.Errorf("此主機沒有 MAC 位址，無法發送 Wake-on-LAN")
+	}
+	return network.SendWakeOnLAN(h.MAC)
+}
+
+// OpenWebURL opens an HTTP or HTTPS URL in the user's default system browser.
+func (a *App) OpenWebURL(rawURL string) error {
+	u := strings.TrimSpace(rawURL)
+	if !strings.HasPrefix(u, "http://") && !strings.HasPrefix(u, "https://") {
+		return fmt.Errorf("僅允許開啟 http:// 或 https:// 網址")
+	}
+	if a.ctx != nil {
+		runtime.BrowserOpenURL(a.ctx, u)
+	}
+	return nil
+}
+
+// StartLivePing begins a 1-second continuous ping diagnostic stream for hostID.
+func (a *App) StartLivePing(hostID string) error {
+	a.StopLivePing()
+
+	a.mu.Lock()
+	h, ok := a.hosts[hostID]
+	if !ok {
+		a.mu.Unlock()
+		return fmt.Errorf("找不到主機 %s", hostID)
+	}
+	ip := h.IP
+	pingCtx, cancel := context.WithCancel(context.Background())
+	a.pingCancel = cancel
+	a.mu.Unlock()
+
+	go func() {
+		seq := 0
+		sendOne := func() {
+			seq++
+			pr := scanner.PingHost(pingCtx, ip, 1, 900*time.Millisecond)
+			if pingCtx.Err() != nil {
+				return
+			}
+			a.emitEvent("ping:sample", model.LivePingSample{
+				HostID:    hostID,
+				IP:        ip,
+				Seq:       seq,
+				Alive:     pr.Alive,
+				RTTMs:     pr.AvgMs,
+				Timestamp: model.NowUnixMs(),
+			})
+		}
+		sendOne()
+		ticker := time.NewTicker(1 * time.Second)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-pingCtx.Done():
+				return
+			case <-ticker.C:
+				sendOne()
+			}
+		}
+	}()
+
+	return nil
+}
+
+// StopLivePing stops any active continuous ping diagnostic stream.
+func (a *App) StopLivePing() {
+	a.mu.Lock()
+	cancel := a.pingCancel
+	a.pingCancel = nil
+	a.mu.Unlock()
+	if cancel != nil {
+		cancel()
+	}
 }
 
 // DeleteHost removes a host from the known devices list.

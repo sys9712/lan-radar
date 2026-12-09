@@ -278,3 +278,25 @@ func CompareIP(a, b string) int {
 	}
 	return 0
 }
+
+// WakeARP sends lightweight UDP datagrams to discovered IPs to trigger OS kernel ARP resolution
+// so the ARP cache is freshly populated before calling ReadARPTable.
+func WakeARP(ips []string) {
+	if len(ips) == 0 {
+		return
+	}
+	done := make(chan struct{}, len(ips))
+	for _, ip := range ips {
+		go func(targetIP string) {
+			defer func() { done <- struct{}{} }()
+			conn, err := net.Dial("udp4", net.JoinHostPort(targetIP, "9"))
+			if err == nil {
+				_, _ = conn.Write([]byte{0})
+				_ = conn.Close()
+			}
+		}(ip)
+	}
+	for range ips {
+		<-done
+	}
+}

@@ -3,7 +3,9 @@ import { api, isWailsRuntime } from './lib/bridge';
 import type {
   AlertEvent,
   DashboardSummary,
+  DeviceType,
   Host,
+  LivePingSample,
   NavTab,
   NetworkInterface,
   ScanConfig,
@@ -14,6 +16,7 @@ import { Sidebar } from './components/Sidebar';
 import { KpiStrip } from './components/KpiStrip';
 import { DeviceTable, type DeviceFilter } from './components/DeviceTable';
 import { HostDrawer } from './components/HostDrawer';
+import { NetworkMapView } from './components/NetworkMapView';
 import { PortsView } from './components/PortsView';
 import { AlertsView } from './components/AlertsView';
 import { SettingsView } from './components/SettingsView';
@@ -41,6 +44,7 @@ const DEFAULT_CONFIG: ScanConfig = {
 const DEFAULT_SUMMARY: DashboardSummary = {
   onlineHosts: 0,
   totalHosts: 0,
+  untrustedHosts: 0,
   avgRttMs: 0,
   totalOpenPorts: 0,
   unreadAlerts: 0,
@@ -71,6 +75,9 @@ export function App() {
   const [selectedHostId, setSelectedHostId] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
   const [deviceFilter, setDeviceFilter] = useState<DeviceFilter>('all');
+  const [typeFilter, setTypeFilter] = useState<'all' | DeviceType>('all');
+  const [livePingHostId, setLivePingHostId] = useState<string | null>(null);
+  const [livePingSamples, setLivePingSamples] = useState<LivePingSample[]>([]);
   const [toasts, setToasts] = useState<ToastMsg[]>([]);
 
   const searchInputRef = useRef<HTMLInputElement | null>(null);
@@ -86,6 +93,15 @@ export function App() {
   useEffect(() => {
     document.documentElement.setAttribute('data-theme', theme);
   }, [theme]);
+
+  // Stop live ping whenever selected host changes or drawer closes
+  useEffect(() => {
+    if (livePingHostId && livePingHostId !== selectedHostId) {
+      void api.stopLivePing();
+      setLivePingHostId(null);
+      setLivePingSamples([]);
+    }
+  }, [selectedHostId, livePingHostId]);
 
   // Initial load from Go backend
   useEffect(() => {
@@ -124,6 +140,9 @@ export function App() {
     const offError = api.onScanError((msg) => {
       if (msg) pushToast('掃描發生錯誤', msg);
     });
+    const offPing = api.onLivePingSample((sample) => {
+      setLivePingSamples((prev) => [...prev.slice(-39), sample]);
+    });
 
     return () => {
       active = false;
@@ -132,6 +151,7 @@ export function App() {
       offSummary();
       offAlerts();
       offError();
+      offPing();
     };
   }, [pushToast]);
 
@@ -179,6 +199,7 @@ export function App() {
         (e.key === 'ArrowDown' || e.key === 'ArrowUp') &&
         document.activeElement?.tagName !== 'INPUT' &&
         document.activeElement?.tagName !== 'TEXTAREA' &&
+        document.activeElement?.tagName !== 'SELECT' &&
         hosts.length > 0
       ) {
         e.preventDefault();
@@ -219,12 +240,60 @@ export function App() {
     }
   };
 
-  const handleSaveHostMeta = async (hostId: string, customName: string, note: string) => {
+  const handleSaveHostMeta = async (
+    hostId: string,
+    customName: string,
+    note: string,
+    customDeviceType: string,
+    trusted: boolean
+  ) => {
     try {
-      await api.updateHostMeta(hostId, customName, note);
-      pushToast('已儲存裝置備註', customName || '備註已更新');
+      await api.updateHostMeta(hostId, customName, note, customDeviceType, trusted);
+      pushToast('已儲存裝置設定', customName || '裝置資訊已更新');
     } catch (err) {
       pushToast('儲存失敗', String(err));
+    }
+  };
+
+  const handleTrustAll = async () => {
+    try {
+      await api.trustAllHosts();
+      pushToast('已信任全部裝置', '所有目前已知裝置皆已加入可信任白名單');
+    } catch (err) {
+      pushToast('操作失敗', String(err));
+    }
+  };
+
+  const handleWakeOnLAN = async (hostId: string) => {
+    try {
+      await api.sendWakeOnLAN(hostId);
+      pushToast('已發送 Wake-on-LAN', 'Magic Packet 喚醒封包已廣播至內網');
+    } catch (err) {
+      pushToast('WoL 喚醒失敗', String(err));
+    }
+  };
+
+  const handleOpenWebURL = async (url: string) => {
+    try {
+      await api.openWebURL(url);
+    } catch (err) {
+      pushToast('開啟網址失敗', String(err));
+    }
+  };
+
+  const handleToggleLivePing = async (hostId: string) => {
+    if (livePingHostId === hostId) {
+      await api.stopLivePing();
+      setLivePingHostId(null);
+      return;
+    }
+    setLivePingSamples([]);
+    setLivePingHostId(hostId);
+    try {
+      await api.startLivePing(hostId);
+    } catch (err) {
+      setLivePingHostId(null);
+      pushToast('無法啟動連續 Ping', String(err));
     }
   };
 
@@ -298,6 +367,23 @@ export function App() {
 
   const selectedHost = hosts.find((h) => h.id === selectedHostId) ?? null;
 
+  const renderDrawer = () =>
+    selectedHost ? (
+      <HostDrawer
+        host={selectedHost}
+        defaultCustomPorts={config.customPorts}
+        livePingActive={livePingHostId === selectedHost.id}
+        livePingSamples={livePingHostId === selectedHost.id ? livePingSamples : []}
+        onClose={() => setSelectedHostId(null)}
+        onSaveMeta={handleSaveHostMeta}
+        onDeepScan={handleDeepScanHost}
+        onWakeOnLAN={handleWakeOnLAN}
+        onOpenWebURL={handleOpenWebURL}
+        onToggleLivePing={handleToggleLivePing}
+        onDelete={handleDeleteHost}
+      />
+    ) : null;
+
   return (
     <div className="app-shell">
       <TopBar
@@ -335,27 +421,35 @@ export function App() {
                   selectedHostId={selectedHostId}
                   searchQuery={searchQuery}
                   filter={deviceFilter}
+                  typeFilter={typeFilter}
                   scanning={progress.scanning}
                   searchInputRef={searchInputRef}
                   onSearchChange={setSearchQuery}
                   onFilterChange={setDeviceFilter}
+                  onTypeFilterChange={setTypeFilter}
                   onSelectHost={(id) =>
                     setSelectedHostId((prev) => (prev === id ? null : id))
                   }
                   onStartScan={handleStartScan}
+                  onTrustAll={handleTrustAll}
                 />
-                {selectedHost && (
-                  <HostDrawer
-                    host={selectedHost}
-                    defaultCustomPorts={config.customPorts}
-                    onClose={() => setSelectedHostId(null)}
-                    onSaveMeta={handleSaveHostMeta}
-                    onDeepScan={handleDeepScanHost}
-                    onDelete={handleDeleteHost}
-                  />
-                )}
+                {renderDrawer()}
               </div>
             </>
+          )}
+
+          {activeTab === 'map' && (
+            <div className="split-view">
+              <NetworkMapView
+                cidr={config.cidr}
+                hosts={hosts}
+                selectedHostId={selectedHostId}
+                onSelectHost={(id) =>
+                  setSelectedHostId((prev) => (prev === id ? null : id))
+                }
+              />
+              {renderDrawer()}
+            </div>
           )}
 
           {activeTab === 'ports' && (

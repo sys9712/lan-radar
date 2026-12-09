@@ -1,3 +1,15 @@
+export type DeviceType =
+  | 'router'
+  | 'nas'
+  | 'server'
+  | 'windows'
+  | 'mac'
+  | 'mobile'
+  | 'printer'
+  | 'camera'
+  | 'iot'
+  | 'unknown';
+
 export interface NetworkInterface {
   name: string;
   ip: string;
@@ -12,6 +24,10 @@ export interface PortInfo {
   protocol: string;
   service: string;
   banner: string;
+  httpTitle?: string;
+  tlsCn?: string;
+  tlsExpiresAt?: number;
+  tlsExpiring?: boolean;
   risk: 'normal' | 'sensitive';
   lastSeen: number;
 }
@@ -22,12 +38,25 @@ export interface LatencySample {
   lossPct: number;
 }
 
+export interface LivePingSample {
+  hostId: string;
+  ip: string;
+  seq: number;
+  alive: boolean;
+  rttMs: number;
+  timestamp: number;
+}
+
 export interface Host {
   id: string;
   ip: string;
   mac: string;
   hostname: string;
   vendor: string;
+  deviceType: DeviceType;
+  customDeviceType: DeviceType | '';
+  trusted: boolean;
+  discoveryInfo: string;
   customName: string;
   note: string;
   online: boolean;
@@ -90,6 +119,7 @@ export interface ScanProgress {
 export interface DashboardSummary {
   onlineHosts: number;
   totalHosts: number;
+  untrustedHosts: number;
   avgRttMs: number;
   totalOpenPorts: number;
   unreadAlerts: number;
@@ -97,4 +127,4 @@ export interface DashboardSummary {
   nextScanAt: number;
 }
 
-export type NavTab = 'devices' | 'ports' | 'alerts' | 'settings';
+export type NavTab = 'devices' | 'map' | 'ports' | 'alerts' | 'settings';

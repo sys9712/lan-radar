@@ -35,6 +35,7 @@ export namespace model {
 	export class DashboardSummary {
 	    onlineHosts: number;
 	    totalHosts: number;
+	    untrustedHosts: number;
 	    avgRttMs: number;
 	    totalOpenPorts: number;
 	    unreadAlerts: number;
@@ -49,6 +50,7 @@ export namespace model {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.onlineHosts = source["onlineHosts"];
 	        this.totalHosts = source["totalHosts"];
+	        this.untrustedHosts = source["untrustedHosts"];
 	        this.avgRttMs = source["avgRttMs"];
 	        this.totalOpenPorts = source["totalOpenPorts"];
 	        this.unreadAlerts = source["unreadAlerts"];
@@ -61,6 +63,10 @@ export namespace model {
 	    protocol: string;
 	    service: string;
 	    banner: string;
+	    httpTitle?: string;
+	    tlsCn?: string;
+	    tlsExpiresAt?: number;
+	    tlsExpiring?: boolean;
 	    risk: string;
 	    lastSeen: number;
 	
@@ -74,6 +80,10 @@ export namespace model {
 	        this.protocol = source["protocol"];
 	        this.service = source["service"];
 	        this.banner = source["banner"];
+	        this.httpTitle = source["httpTitle"];
+	        this.tlsCn = source["tlsCn"];
+	        this.tlsExpiresAt = source["tlsExpiresAt"];
+	        this.tlsExpiring = source["tlsExpiring"];
 	        this.risk = source["risk"];
 	        this.lastSeen = source["lastSeen"];
 	    }
@@ -100,6 +110,10 @@ export namespace model {
 	    mac: string;
 	    hostname: string;
 	    vendor: string;
+	    deviceType: string;
+	    customDeviceType: string;
+	    trusted: boolean;
+	    discoveryInfo: string;
 	    customName: string;
 	    note: string;
 	    online: boolean;
@@ -123,6 +137,10 @@ export namespace model {
 	        this.mac = source["mac"];
 	        this.hostname = source["hostname"];
 	        this.vendor = source["vendor"];
+	        this.deviceType = source["deviceType"];
+	        this.customDeviceType = source["customDeviceType"];
+	        this.trusted = source["trusted"];
+	        this.discoveryInfo = source["discoveryInfo"];
 	        this.customName = source["customName"];
 	        this.note = source["note"];
 	        this.online = source["online"];

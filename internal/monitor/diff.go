@@ -97,6 +97,12 @@ func ComputeDiff(prevHosts map[string]model.Host, scanned []model.Host, cfg mode
 		if sc.Vendor != "" {
 			merged.Vendor = sc.Vendor
 		}
+		if sc.DeviceType != "" {
+			merged.DeviceType = sc.DeviceType
+		}
+		if sc.DiscoveryInfo != "" {
+			merged.DiscoveryInfo = sc.DiscoveryInfo
+		}
 		merged.Online = true
 		merged.RTTMs = sc.RTTMs
 		merged.MinRTTMs = sc.MinRTTMs

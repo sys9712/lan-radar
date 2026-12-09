@@ -46,6 +46,10 @@ export function MarkAllAlertsRead() {
   return window['go']['main']['App']['MarkAllAlertsRead']();
 }
 
+export function OpenWebURL(arg1) {
+  return window['go']['main']['App']['OpenWebURL'](arg1);
+}
+
 export function SaveConfig(arg1) {
   return window['go']['main']['App']['SaveConfig'](arg1);
 }
@@ -54,14 +58,30 @@ export function SaveReportToFile(arg1) {
   return window['go']['main']['App']['SaveReportToFile'](arg1);
 }
 
+export function SendWakeOnLAN(arg1) {
+  return window['go']['main']['App']['SendWakeOnLAN'](arg1);
+}
+
+export function StartLivePing(arg1) {
+  return window['go']['main']['App']['StartLivePing'](arg1);
+}
+
 export function StartScan(arg1, arg2, arg3) {
   return window['go']['main']['App']['StartScan'](arg1, arg2, arg3);
+}
+
+export function StopLivePing() {
+  return window['go']['main']['App']['StopLivePing']();
 }
 
 export function StopScan() {
   return window['go']['main']['App']['StopScan']();
 }
 
-export function UpdateHostMeta(arg1, arg2, arg3) {
-  return window['go']['main']['App']['UpdateHostMeta'](arg1, arg2, arg3);
+export function TrustAllHosts() {
+  return window['go']['main']['App']['TrustAllHosts']();
+}
+
+export function UpdateHostMeta(arg1, arg2, arg3, arg4, arg5) {
+  return window['go']['main']['App']['UpdateHostMeta'](arg1, arg2, arg3, arg4, arg5);
 }

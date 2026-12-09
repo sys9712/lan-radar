@@ -3,8 +3,11 @@ package scanner
 import (
 	"bufio"
 	"context"
+	"crypto/tls"
 	"fmt"
+	"io"
 	"net"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -184,7 +187,7 @@ func ParsePortSpec(spec string) ([]int, error) {
 	return ports, nil
 }
 
-// ScanHostPorts concurrently checks TCP ports on ip and grabs lightweight service banners.
+// ScanHostPorts concurrently checks TCP ports on ip and grabs service banners, HTTP titles, and TLS certs.
 func ScanHostPorts(ctx context.Context, ip string, ports []int, concurrency int, timeout time.Duration) []model.PortInfo {
 	if len(ports) == 0 {
 		return nil
@@ -226,30 +229,55 @@ func ScanHostPorts(ctx context.Context, ip string, ports []int, concurrency int,
 				if err != nil {
 					continue
 				}
-				banner := grabBanner(conn, ip, port, timeout)
-				_ = conn.Close()
+
+				info := model.PortInfo{
+					Port:     port,
+					Protocol: "tcp",
+					LastSeen: model.NowUnixMs(),
+				}
+
+				if isHTTPSPort(port) {
+					_ = conn.Close()
+					cn, expAt, expiring, title := probeTLSAndHTTP(ip, port, timeout)
+					info.TLSCN = cn
+					info.TLSExpiresAt = expAt
+					info.TLSExpiring = expiring
+					info.HTTPTitle = title
+					if title != "" {
+						info.Banner = title
+					} else if cn != "" {
+						info.Banner = "TLS CN=" + cn
+					}
+				} else if isHTTPPort(port) {
+					banner, title := grabHTTPBannerAndTitle(conn, ip, timeout)
+					_ = conn.Close()
+					info.Banner = banner
+					info.HTTPTitle = title
+					if title != "" && banner == "" {
+						info.Banner = title
+					}
+				} else {
+					info.Banner = grabPassiveBanner(conn, timeout)
+					_ = conn.Close()
+				}
 
 				svc := ServiceNames[port]
 				if svc == "" {
-					svc = inferServiceFromBanner(banner)
+					svc = inferServiceFromBanner(info.Banner)
 				}
 				if svc == "" {
 					svc = "TCP"
 				}
-				risk := "normal"
+				info.Service = svc
+
 				if SensitivePorts[port] {
-					risk = "sensitive"
+					info.Risk = "sensitive"
+				} else {
+					info.Risk = "normal"
 				}
 
 				mu.Lock()
-				results = append(results, model.PortInfo{
-					Port:     port,
-					Protocol: "tcp",
-					Service:  svc,
-					Banner:   banner,
-					Risk:     risk,
-					LastSeen: model.NowUnixMs(),
-				})
+				results = append(results, info)
 				mu.Unlock()
 			}
 		}()
@@ -262,46 +290,116 @@ func ScanHostPorts(ctx context.Context, ip string, ports []int, concurrency int,
 	return results
 }
 
-func grabBanner(conn net.Conn, ip string, port int, timeout time.Duration) string {
+func isHTTPPort(port int) bool {
+	switch port {
+	case 80, 81, 3000, 5000, 5173, 8000, 8008, 8080, 8081, 8088, 8096, 8123, 8888, 9000, 9090:
+		return true
+	default:
+		return false
+	}
+}
+
+func isHTTPSPort(port int) bool {
+	switch port {
+	case 443, 4443, 5001, 6443, 7443, 8006, 8443, 9443:
+		return true
+	default:
+		return false
+	}
+}
+
+var htmlTitleRegex = regexp.MustCompile(`(?is)<title[^>]*>(.*?)</title>`)
+
+func extractHTMLTitle(body string) string {
+	m := htmlTitleRegex.FindStringSubmatch(body)
+	if len(m) < 2 {
+		return ""
+	}
+	title := strings.Join(strings.Fields(m[1]), " ")
+	title = strings.ReplaceAll(title, "&amp;", "&")
+	title = strings.ReplaceAll(title, "&nbsp;", " ")
+	if len(title) > 72 {
+		title = title[:72] + "..."
+	}
+	return sanitizeBanner(title)
+}
+
+func grabHTTPBannerAndTitle(conn net.Conn, ip string, timeout time.Duration) (banner, title string) {
+	readTimeout := timeout
+	if readTimeout > 650*time.Millisecond {
+		readTimeout = 650 * time.Millisecond
+	}
+	_ = conn.SetDeadline(time.Now().Add(readTimeout))
+
+	req := fmt.Sprintf("GET / HTTP/1.0\r\nHost: %s\r\nUser-Agent: LAN-Radar/2.0\r\nConnection: close\r\n\r\n", ip)
+	_, _ = conn.Write([]byte(req))
+
+	raw, _ := io.ReadAll(io.LimitReader(conn, 8192))
+	if len(raw) == 0 {
+		return "", ""
+	}
+	text := string(raw)
+
+	var statusLine, serverHdr string
+	sc := bufio.NewScanner(strings.NewReader(text))
+	for i := 0; i < 20 && sc.Scan(); i++ {
+		line := strings.TrimSpace(sc.Text())
+		if line == "" {
+			break
+		}
+		if i == 0 && strings.HasPrefix(line, "HTTP/") {
+			statusLine = line
+		}
+		if strings.HasPrefix(strings.ToLower(line), "server:") {
+			serverHdr = strings.TrimSpace(line[len("server:"):])
+		}
+	}
+
+	title = extractHTMLTitle(text)
+	if serverHdr != "" {
+		banner = sanitizeBanner(serverHdr)
+	} else if statusLine != "" {
+		banner = sanitizeBanner(statusLine)
+	}
+	return banner, title
+}
+
+func probeTLSAndHTTP(ip string, port int, timeout time.Duration) (cn string, expiresAt int64, expiring bool, title string) {
+	dialTimeout := timeout
+	if dialTimeout > 750*time.Millisecond {
+		dialTimeout = 750 * time.Millisecond
+	}
+	dialer := &net.Dialer{Timeout: dialTimeout}
+	tlsConn, err := tls.DialWithDialer(dialer, "tcp", net.JoinHostPort(ip, strconv.Itoa(port)), &tls.Config{
+		InsecureSkipVerify: true, // Local LAN self-signed certs are common
+	})
+	if err != nil {
+		return "", 0, false, ""
+	}
+	defer tlsConn.Close()
+
+	state := tlsConn.ConnectionState()
+	if len(state.PeerCertificates) > 0 {
+		leaf := state.PeerCertificates[0]
+		cn = sanitizeBanner(leaf.Subject.CommonName)
+		if cn == "" && len(leaf.DNSNames) > 0 {
+			cn = sanitizeBanner(leaf.DNSNames[0])
+		}
+		expiresAt = leaf.NotAfter.UnixMilli()
+		expiring = time.Until(leaf.NotAfter) < 30*24*time.Hour
+	}
+
+	_, title = grabHTTPBannerAndTitle(tlsConn, ip, dialTimeout)
+	return cn, expiresAt, expiring, title
+}
+
+func grabPassiveBanner(conn net.Conn, timeout time.Duration) string {
 	readTimeout := timeout
 	if readTimeout > 450*time.Millisecond {
 		readTimeout = 450 * time.Millisecond
 	}
 	_ = conn.SetDeadline(time.Now().Add(readTimeout))
 
-	// For HTTP-like ports, send a minimal HEAD request to elicit Server / status line.
-	switch port {
-	case 80, 81, 3000, 5000, 5173, 8000, 8080, 8081, 8096, 8123, 8888, 9000, 9090:
-		req := fmt.Sprintf("HEAD / HTTP/1.0\r\nHost: %s\r\nUser-Agent: LAN-Radar/1.0\r\n\r\n", ip)
-		_, _ = conn.Write([]byte(req))
-		reader := bufio.NewReader(conn)
-		var statusLine, serverHdr string
-		for i := 0; i < 12; i++ {
-			line, err := reader.ReadString('\n')
-			if err != nil {
-				break
-			}
-			line = strings.TrimSpace(line)
-			if line == "" {
-				break
-			}
-			if i == 0 && strings.HasPrefix(line, "HTTP/") {
-				statusLine = line
-			}
-			if strings.HasPrefix(strings.ToLower(line), "server:") {
-				serverHdr = strings.TrimSpace(line[len("server:"):])
-			}
-		}
-		if serverHdr != "" {
-			return sanitizeBanner(serverHdr)
-		}
-		if statusLine != "" {
-			return sanitizeBanner(statusLine)
-		}
-		return ""
-	}
-
-	// Passive greeting read for SSH, FTP, SMTP, POP3, IMAP, VNC, MySQL, Redis, etc.
 	buf := make([]byte, 256)
 	n, err := conn.Read(buf)
 	if err != nil || n == 0 {
@@ -316,13 +414,13 @@ func sanitizeBanner(raw string) string {
 		if r == '\r' || r == '\n' {
 			break
 		}
-		if r >= 32 && r <= 126 {
+		if r >= 32 {
 			b.WriteRune(r)
 		}
 	}
 	out := strings.TrimSpace(b.String())
-	if len(out) > 80 {
-		out = out[:80] + "..."
+	if len(out) > 84 {
+		out = out[:84] + "..."
 	}
 	return out
 }

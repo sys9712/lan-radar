@@ -24,12 +24,22 @@ export function MarkAlertRead(arg1:string):Promise<void>;
 
 export function MarkAllAlertsRead():Promise<void>;
 
+export function OpenWebURL(arg1:string):Promise<void>;
+
 export function SaveConfig(arg1:model.ScanConfig):Promise<model.ScanConfig>;
 
 export function SaveReportToFile(arg1:string):Promise<string>;
 
+export function SendWakeOnLAN(arg1:string):Promise<void>;
+
+export function StartLivePing(arg1:string):Promise<void>;
+
 export function StartScan(arg1:string,arg2:string,arg3:string):Promise<void>;
+
+export function StopLivePing():Promise<void>;
 
 export function StopScan():Promise<void>;
 
-export function UpdateHostMeta(arg1:string,arg2:string,arg3:string):Promise<model.Host>;
+export function TrustAllHosts():Promise<void>;
+
+export function UpdateHostMeta(arg1:string,arg2:string,arg3:string,arg4:string,arg5:boolean):Promise<model.Host>;

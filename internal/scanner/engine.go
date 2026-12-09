@@ -66,7 +66,7 @@ func (e *Engine) ScanSubnet(ctx context.Context, cfg model.ScanConfig, onProgres
 		}
 	}
 
-	// Phase 1: Host Discovery (0% -> 60%)
+	// Phase 1: Host Discovery (0% -> 60%) + concurrent mDNS/SSDP discovery
 	totalIPs := len(ips)
 	emit(model.ScanProgress{
 		Scanning: true,
@@ -76,6 +76,11 @@ func (e *Engine) ScanSubnet(ctx context.Context, cfg model.ScanConfig, onProgres
 		Percent:  0,
 		Message:  fmt.Sprintf("正在探索網段 %s (%d 個 IP)...", cfg.CIDR, totalIPs),
 	})
+
+	protoCh := make(chan map[string]ProtoDiscovery, 1)
+	go func() {
+		protoCh <- DiscoverMDNSAndSSDP(ctx, 1100*time.Millisecond)
+	}()
 
 	jobs := make(chan string, totalIPs)
 	for _, ip := range ips {
@@ -158,7 +163,17 @@ func (e *Engine) ScanSubnet(ctx context.Context, cfg model.ScanConfig, onProgres
 		return nil, ctx.Err()
 	}
 
-	// Read OS ARP table after probing subnet to populate MAC addresses and OUI vendors.
+	protoMap := <-protoCh
+
+	// Force OS kernel ARP resolution via UDP wake before reading ARP table.
+	onlineIPs := make([]string, 0, len(discovered))
+	for _, h := range discovered {
+		onlineIPs = append(onlineIPs, h.IP)
+	}
+	network.WakeARP(onlineIPs)
+	time.Sleep(120 * time.Millisecond)
+
+	// Read OS ARP table to populate MAC addresses, OUI vendors, and mDNS/SSDP metadata.
 	arpTable := network.ReadARPTable()
 	for i := range discovered {
 		ip := discovered[i].IP
@@ -172,6 +187,12 @@ func (e *Engine) ScanSubnet(ctx context.Context, cfg model.ScanConfig, onProgres
 			discovered[i].Vendor = oui.Lookup(mac)
 		} else {
 			discovered[i].ID = "ip:" + ip
+		}
+		if pd, ok := protoMap[ip]; ok {
+			if discovered[i].Hostname == "" && pd.Hostname != "" {
+				discovered[i].Hostname = pd.Hostname
+			}
+			discovered[i].DiscoveryInfo = pd.Info
 		}
 	}
 
@@ -232,6 +253,11 @@ func (e *Engine) ScanSubnet(ctx context.Context, cfg model.ScanConfig, onProgres
 
 	if ctx.Err() != nil {
 		return nil, ctx.Err()
+	}
+
+	// Classify each discovered device using IP, vendor, ports, banners, and mDNS/SSDP metadata.
+	for i := range discovered {
+		discovered[i].DeviceType = ClassifyDevice(discovered[i])
 	}
 
 	sort.Slice(discovered, func(i, j int) bool {
