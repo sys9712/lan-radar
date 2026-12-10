@@ -11,6 +11,7 @@ import type {
   ScanConfig,
   ScanProgress,
   TracerouteHop,
+  WanHeartbeat,
 } from './types/lan';
 import { TopBar } from './components/TopBar';
 import { Sidebar } from './components/Sidebar';
@@ -20,6 +21,7 @@ import { HostDrawer } from './components/HostDrawer';
 import { NetworkMapView } from './components/NetworkMapView';
 import { PortsView } from './components/PortsView';
 import { AlertsView } from './components/AlertsView';
+import { WanDiagnosticsView } from './components/WanDiagnosticsView';
 import { SettingsView } from './components/SettingsView';
 
 interface ToastMsg {
@@ -74,6 +76,7 @@ export function App() {
   const [summary, setSummary] = useState<DashboardSummary>(DEFAULT_SUMMARY);
   const [alerts, setAlerts] = useState<AlertEvent[]>([]);
   const [progress, setProgress] = useState<ScanProgress>(IDLE_PROGRESS);
+  const [wanHeartbeat, setWanHeartbeat] = useState<WanHeartbeat | null>(null);
 
   const [selectedHostId, setSelectedHostId] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
@@ -112,12 +115,13 @@ export function App() {
     let active = true;
     (async () => {
       try {
-        const [ifaces, cfg, hostList, sum, alertList] = await Promise.all([
+        const [ifaces, cfg, hostList, sum, alertList, hb] = await Promise.all([
           api.getInterfaces(),
           api.getConfig(),
           api.getHosts(),
           api.getSummary(),
           api.getAlerts(),
+          api.getWANHeartbeat(),
         ]);
         if (!active) return;
         setInterfaces(ifaces);
@@ -125,12 +129,14 @@ export function App() {
         setHosts(hostList);
         setSummary(sum);
         setAlerts(alertList);
+        setWanHeartbeat(hb);
       } catch (err) {
         pushToast('初始化失敗', String(err));
       }
     })();
 
     const offProgress = api.onScanProgress((p) => setProgress(p));
+    const offWanHb = api.onWANHeartbeat((hb) => setWanHeartbeat(hb));
     const offHostFound = api.onHostFound((found) => {
       setHosts((prev) => {
         const idx = prev.findIndex((h) => h.ip === found.ip || h.id === found.id);
@@ -175,6 +181,7 @@ export function App() {
     return () => {
       active = false;
       offProgress();
+      offWanHb();
       offHostFound();
       offHosts();
       offSummary();
@@ -475,6 +482,7 @@ export function App() {
           activeTab={activeTab}
           unreadAlerts={summary.unreadAlerts}
           lastScanAt={summary.lastScanAt}
+          wanHeartbeat={wanHeartbeat}
           onSelectTab={setActiveTab}
         />
 
@@ -538,6 +546,18 @@ export function App() {
               onMarkAllRead={handleMarkAllRead}
               onClearAll={handleClearAlerts}
               onInspectHost={handleInspectHost}
+            />
+          )}
+
+          {activeTab === 'wan' && (
+            <WanDiagnosticsView
+              wanHeartbeat={wanHeartbeat}
+              gatewayIP={
+                hosts.find((h) => h.online && (h.customDeviceType === 'router' || h.deviceType === 'router'))?.ip ||
+                hosts.find((h) => h.online && (h.ip.endsWith('.1') || h.ip.endsWith('.254')))?.ip ||
+                ''
+              }
+              onNotify={pushToast}
             />
           )}
 

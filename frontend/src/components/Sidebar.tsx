@@ -1,10 +1,11 @@
-import { Bell, Grid, Monitor, Network, Settings } from 'lucide-react';
-import type { NavTab } from '../types/lan';
+import { Bell, Globe, Grid, Monitor, Network, Settings } from 'lucide-react';
+import type { NavTab, WanHeartbeat } from '../types/lan';
 
 interface SidebarProps {
   activeTab: NavTab;
   unreadAlerts: number;
   lastScanAt: number;
+  wanHeartbeat: WanHeartbeat | null;
   onSelectTab: (tab: NavTab) => void;
 }
 
@@ -12,6 +13,7 @@ export function Sidebar({
   activeTab,
   unreadAlerts,
   lastScanAt,
+  wanHeartbeat,
   onSelectTab,
 }: SidebarProps) {
   const items: Array<{ id: NavTab; label: string; icon: typeof Monitor; badge?: number }> = [
@@ -19,6 +21,7 @@ export function Sidebar({
     { id: 'map', label: '網路地圖', icon: Grid },
     { id: 'ports', label: 'Port 與服務', icon: Network },
     { id: 'alerts', label: '變動與告警', icon: Bell, badge: unreadAlerts },
+    { id: 'wan', label: '外網診斷', icon: Globe },
     { id: 'settings', label: '設定與匯出', icon: Settings },
   ];
 
@@ -29,6 +32,9 @@ export function Sidebar({
         second: '2-digit',
       })
     : '尚未掃描';
+
+  const wanOnline = wanHeartbeat?.online ?? false;
+  const wanChecked = Boolean(wanHeartbeat && wanHeartbeat.checkedAt > 0);
 
   return (
     <aside className="sidebar" aria-label="主導覽">
@@ -56,7 +62,35 @@ export function Sidebar({
       </nav>
 
       <div className="sidebar-footer">
-        <div>
+        <button
+          type="button"
+          className={`wan-status-pill ${
+            !wanChecked ? 'wan-checking' : wanOnline ? 'wan-online' : 'wan-offline'
+          }`}
+          onClick={() => onSelectTab('wan')}
+          title="每 30 秒自動探測 1.1.1.1，點擊前往外網診斷工具箱"
+        >
+          <span
+            className={`status-dot ${
+              !wanChecked ? 'scanning' : wanOnline ? 'online' : 'offline'
+            }`}
+            style={
+              wanChecked && !wanOnline
+                ? { background: 'var(--status-danger)', borderColor: 'var(--status-danger)' }
+                : undefined
+            }
+          />
+          <span style={{ fontWeight: 500 }}>
+            {!wanChecked ? '外網檢查中...' : wanOnline ? '外網正常' : '外網中斷'}
+          </span>
+          {wanChecked && wanOnline && (
+            <span className="tabular-mono" style={{ marginLeft: 'auto', opacity: 0.9 }}>
+              {wanHeartbeat!.rttMs.toFixed(1)} ms
+            </span>
+          )}
+        </button>
+
+        <div style={{ marginTop: '6px' }}>
           上次掃描：<span className="tabular-mono">{lastScanText}</span>
         </div>
         <div style={{ opacity: 0.75 }}>快捷鍵：Ctrl+K 搜尋 · Ctrl+R 掃描</div>

@@ -42,6 +42,14 @@ export function GetSummary() {
   return window['go']['main']['App']['GetSummary']();
 }
 
+export function GetWANHeartbeat() {
+  return window['go']['main']['App']['GetWANHeartbeat']();
+}
+
+export function GetWANInfo() {
+  return window['go']['main']['App']['GetWANInfo']();
+}
+
 export function MarkAlertRead(arg1) {
   return window['go']['main']['App']['MarkAlertRead'](arg1);
 }
@@ -54,8 +62,28 @@ export function OpenWebURL(arg1) {
   return window['go']['main']['App']['OpenWebURL'](arg1);
 }
 
+export function RefreshWANHeartbeat() {
+  return window['go']['main']['App']['RefreshWANHeartbeat']();
+}
+
 export function RunTraceroute(arg1) {
   return window['go']['main']['App']['RunTraceroute'](arg1);
+}
+
+export function RunWANDNSLookup(arg1, arg2, arg3) {
+  return window['go']['main']['App']['RunWANDNSLookup'](arg1, arg2, arg3);
+}
+
+export function RunWANEndpointProbe(arg1, arg2) {
+  return window['go']['main']['App']['RunWANEndpointProbe'](arg1, arg2);
+}
+
+export function RunWANHealthCheck() {
+  return window['go']['main']['App']['RunWANHealthCheck']();
+}
+
+export function RunWANTraceroute(arg1) {
+  return window['go']['main']['App']['RunWANTraceroute'](arg1);
 }
 
 export function SaveConfig(arg1) {
@@ -78,12 +106,20 @@ export function StartScan(arg1, arg2, arg3) {
   return window['go']['main']['App']['StartScan'](arg1, arg2, arg3);
 }
 
+export function StartWANPing(arg1) {
+  return window['go']['main']['App']['StartWANPing'](arg1);
+}
+
 export function StopLivePing() {
   return window['go']['main']['App']['StopLivePing']();
 }
 
 export function StopScan() {
   return window['go']['main']['App']['StopScan']();
+}
+
+export function StopWANPing() {
+  return window['go']['main']['App']['StopWANPing']();
 }
 
 export function TestWebhook(arg1) {

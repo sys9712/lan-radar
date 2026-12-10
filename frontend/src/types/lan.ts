@@ -139,4 +139,75 @@ export interface DashboardSummary {
   nextScanAt: number;
 }
 
-export type NavTab = 'devices' | 'map' | 'ports' | 'alerts' | 'settings';
+export interface WanHeartbeat {
+  online: boolean;
+  target: string;
+  rttMs: number;
+  checkedAt: number;
+}
+
+export interface WanPublicIPInfo {
+  ip: string;
+  isp: string;
+  country: string;
+  city: string;
+  asn: string;
+  checkedAt: number;
+}
+
+export interface WanHealthStep {
+  name: string;
+  target: string;
+  ok: boolean;
+  rttMs: number;
+  detail: string;
+}
+
+export interface WanHealthCheckResult {
+  status: 'healthy' | 'degraded' | 'offline';
+  summary: string;
+  steps: WanHealthStep[];
+  checkedAt: number;
+}
+
+export interface WanPingSample {
+  target: string;
+  seq: number;
+  alive: boolean;
+  rttMs: number;
+  timestamp: number;
+}
+
+export interface WanTracerouteHop {
+  hop: number;
+  ip: string;
+  hostname: string;
+  rttMs: number;
+  timeout: boolean;
+}
+
+export interface WanDNSResult {
+  domain: string;
+  recordType: string;
+  server: string;
+  elapsedMs: number;
+  records: string[];
+  error?: string;
+}
+
+export interface WanProbeResult {
+  target: string;
+  port: number;
+  scheme: string;
+  reachable: boolean;
+  tcpMs: number;
+  httpStatus?: number;
+  ttfbMs?: number;
+  httpTitle?: string;
+  tlsCn?: string;
+  tlsExpiresAt?: number;
+  tlsExpiring?: boolean;
+  error?: string;
+}
+
+export type NavTab = 'devices' | 'map' | 'ports' | 'alerts' | 'wan' | 'settings';

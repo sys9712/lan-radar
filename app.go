@@ -15,22 +15,26 @@ import (
 	"github.com/sys9712/lan-radar/internal/network"
 	"github.com/sys9712/lan-radar/internal/scanner"
 	"github.com/sys9712/lan-radar/internal/store"
+	"github.com/sys9712/lan-radar/internal/wan"
 	"github.com/wailsapp/wails/v2/pkg/runtime"
 )
 
 // App is the Wails backend controller bound to the React frontend.
 type App struct {
-	ctx        context.Context
-	mu         sync.Mutex
-	engine     *scanner.Engine
-	store      *store.Store
-	scheduler  *monitor.Scheduler
-	config     model.ScanConfig
-	hosts      map[string]model.Host
-	lastScanAt int64
-	scanCancel context.CancelFunc
-	scanning   bool
-	pingCancel context.CancelFunc
+	ctx           context.Context
+	mu            sync.Mutex
+	engine        *scanner.Engine
+	store         *store.Store
+	scheduler     *monitor.Scheduler
+	config        model.ScanConfig
+	hosts         map[string]model.Host
+	lastScanAt    int64
+	scanCancel    context.CancelFunc
+	scanning      bool
+	pingCancel    context.CancelFunc
+	wanHeartbeat  wan.Heartbeat
+	wanHbCancel   context.CancelFunc
+	wanPingCancel context.CancelFunc
 }
 
 // NewApp initializes the App controller.
@@ -82,12 +86,43 @@ func (a *App) startup(ctx context.Context) {
 	if a.config.AutoIntervalMin > 0 {
 		a.scheduler.SetInterval(a.config.AutoIntervalMin)
 	}
+
+	// Start 30-second lightweight WAN heartbeat for the Sidebar status pill.
+	hbCtx, hbCancel := context.WithCancel(context.Background())
+	a.wanHbCancel = hbCancel
+	go func() {
+		check := func() {
+			hb := wan.CheckHeartbeat(hbCtx)
+			if hbCtx.Err() != nil {
+				return
+			}
+			a.mu.Lock()
+			a.wanHeartbeat = hb
+			a.mu.Unlock()
+			a.emitEvent("wan:heartbeat", hb)
+		}
+		check()
+		ticker := time.NewTicker(30 * time.Second)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-hbCtx.Done():
+				return
+			case <-ticker.C:
+				check()
+			}
+		}
+	}()
 }
 
-// shutdown cleans up active scans, live pings, scheduler, and SQLite.
+// shutdown cleans up active scans, live pings, WAN heartbeat, scheduler, and SQLite.
 func (a *App) shutdown(ctx context.Context) {
 	a.StopScan()
 	a.StopLivePing()
+	a.StopWANPing()
+	if a.wanHbCancel != nil {
+		a.wanHbCancel()
+	}
 	if a.scheduler != nil {
 		a.scheduler.Stop()
 	}
@@ -713,3 +748,151 @@ func (a *App) SaveReportToFile(format string) (string, error) {
 	}
 	return path, nil
 }
+
+// GetWANHeartbeat returns the latest cached WAN heartbeat status.
+func (a *App) GetWANHeartbeat() wan.Heartbeat {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.wanHeartbeat
+}
+
+// RefreshWANHeartbeat immediately runs a WAN heartbeat check and emits wan:heartbeat.
+func (a *App) RefreshWANHeartbeat() wan.Heartbeat {
+	hb := wan.CheckHeartbeat(context.Background())
+	a.mu.Lock()
+	a.wanHeartbeat = hb
+	a.mu.Unlock()
+	a.emitEvent("wan:heartbeat", hb)
+	return hb
+}
+
+// GetWANInfo fetches public IP, ISP, and geographic location info.
+func (a *App) GetWANInfo() (wan.PublicIPInfo, error) {
+	return wan.GetPublicIPInfo(context.Background())
+}
+
+// detectGatewayIP picks the most likely local LAN gateway IP from discovered hosts or CIDR.
+func (a *App) detectGatewayIP() string {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	for _, h := range a.hosts {
+		if h.Online && h.EffectiveDeviceType() == model.DeviceRouter {
+			return h.IP
+		}
+	}
+	for _, h := range a.hosts {
+		if h.Online && (strings.HasSuffix(h.IP, ".1") || strings.HasSuffix(h.IP, ".254")) {
+			return h.IP
+		}
+	}
+	cidr := a.config.CIDR
+	if ipPart := strings.Split(cidr, "/")[0]; ipPart != "" {
+		parts := strings.Split(ipPart, ".")
+		if len(parts) == 4 {
+			return fmt.Sprintf("%s.%s.%s.1", parts[0], parts[1], parts[2])
+		}
+	}
+	return ""
+}
+
+// RunWANHealthCheck runs a parallel 5-stage WAN & LAN gateway diagnostic and returns root-cause diagnosis.
+func (a *App) RunWANHealthCheck() wan.HealthCheckResult {
+	gw := a.detectGatewayIP()
+	return wan.RunHealthCheck(context.Background(), gw)
+}
+
+// StartWANPing streams 1-second concurrent ping results for up to 5 targets via wan:ping_batch.
+func (a *App) StartWANPing(targets []string) error {
+	a.StopWANPing()
+
+	cleaned := make([]string, 0, len(targets))
+	seen := make(map[string]bool)
+	for _, t := range targets {
+		t = strings.TrimSpace(t)
+		if t == "" || seen[t] {
+			continue
+		}
+		seen[t] = true
+		cleaned = append(cleaned, t)
+		if len(cleaned) >= 5 {
+			break
+		}
+	}
+	if len(cleaned) == 0 {
+		return fmt.Errorf("請至少指定一個目標 IP 或網域")
+	}
+
+	pingCtx, cancel := context.WithCancel(context.Background())
+	a.mu.Lock()
+	a.wanPingCancel = cancel
+	a.mu.Unlock()
+
+	go func() {
+		seq := 0
+		runRound := func() {
+			seq++
+			batch := make([]wan.PingSample, len(cleaned))
+			var wg sync.WaitGroup
+			for i, target := range cleaned {
+				wg.Add(1)
+				go func(idx int, tgt string) {
+					defer wg.Done()
+					pr := scanner.PingHost(pingCtx, tgt, 1, 950*time.Millisecond)
+					batch[idx] = wan.PingSample{
+						Target:    tgt,
+						Seq:       seq,
+						Alive:     pr.Alive,
+						RTTMs:     pr.AvgMs,
+						Timestamp: model.NowUnixMs(),
+					}
+				}(i, target)
+			}
+			wg.Wait()
+			if pingCtx.Err() != nil {
+				return
+			}
+			a.emitEvent("wan:ping_batch", batch)
+		}
+
+		runRound()
+		ticker := time.NewTicker(1 * time.Second)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-pingCtx.Done():
+				return
+			case <-ticker.C:
+				runRound()
+			}
+		}
+	}()
+
+	return nil
+}
+
+// StopWANPing stops any active external multi-target ping stream.
+func (a *App) StopWANPing() {
+	a.mu.Lock()
+	cancel := a.wanPingCancel
+	a.wanPingCancel = nil
+	a.mu.Unlock()
+	if cancel != nil {
+		cancel()
+	}
+}
+
+// RunWANTraceroute runs up to 30-hop traceroute with Reverse DNS against an external domain or IP.
+func (a *App) RunWANTraceroute(target string) ([]wan.TracerouteHop, error) {
+	return wan.RunExternalTraceroute(context.Background(), target)
+}
+
+// RunWANDNSLookup queries DNS records using the system resolver or specified DNS server.
+func (a *App) RunWANDNSLookup(domain, recordType, server string) wan.DNSResult {
+	return wan.LookupDNS(context.Background(), domain, recordType, server)
+}
+
+// RunWANEndpointProbe checks TCP handshake, HTTP status/TTFB/title, and TLS certificate metadata.
+func (a *App) RunWANEndpointProbe(target string, port int) wan.ProbeResult {
+	return wan.ProbeEndpoint(context.Background(), target, port)
+}
+

@@ -259,3 +259,181 @@ export namespace model {
 
 }
 
+export namespace wan {
+	
+	export class DNSResult {
+	    domain: string;
+	    recordType: string;
+	    server: string;
+	    elapsedMs: number;
+	    records: string[];
+	    error?: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new DNSResult(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.domain = source["domain"];
+	        this.recordType = source["recordType"];
+	        this.server = source["server"];
+	        this.elapsedMs = source["elapsedMs"];
+	        this.records = source["records"];
+	        this.error = source["error"];
+	    }
+	}
+	export class HealthStep {
+	    name: string;
+	    target: string;
+	    ok: boolean;
+	    rttMs: number;
+	    detail: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new HealthStep(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.name = source["name"];
+	        this.target = source["target"];
+	        this.ok = source["ok"];
+	        this.rttMs = source["rttMs"];
+	        this.detail = source["detail"];
+	    }
+	}
+	export class HealthCheckResult {
+	    status: string;
+	    summary: string;
+	    steps: HealthStep[];
+	    checkedAt: number;
+	
+	    static createFrom(source: any = {}) {
+	        return new HealthCheckResult(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.status = source["status"];
+	        this.summary = source["summary"];
+	        this.steps = this.convertValues(source["steps"], HealthStep);
+	        this.checkedAt = source["checkedAt"];
+	    }
+	
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
+	}
+	
+	export class Heartbeat {
+	    online: boolean;
+	    target: string;
+	    rttMs: number;
+	    checkedAt: number;
+	
+	    static createFrom(source: any = {}) {
+	        return new Heartbeat(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.online = source["online"];
+	        this.target = source["target"];
+	        this.rttMs = source["rttMs"];
+	        this.checkedAt = source["checkedAt"];
+	    }
+	}
+	export class ProbeResult {
+	    target: string;
+	    port: number;
+	    scheme: string;
+	    reachable: boolean;
+	    tcpMs: number;
+	    httpStatus?: number;
+	    ttfbMs?: number;
+	    httpTitle?: string;
+	    tlsCn?: string;
+	    tlsExpiresAt?: number;
+	    tlsExpiring?: boolean;
+	    error?: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new ProbeResult(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.target = source["target"];
+	        this.port = source["port"];
+	        this.scheme = source["scheme"];
+	        this.reachable = source["reachable"];
+	        this.tcpMs = source["tcpMs"];
+	        this.httpStatus = source["httpStatus"];
+	        this.ttfbMs = source["ttfbMs"];
+	        this.httpTitle = source["httpTitle"];
+	        this.tlsCn = source["tlsCn"];
+	        this.tlsExpiresAt = source["tlsExpiresAt"];
+	        this.tlsExpiring = source["tlsExpiring"];
+	        this.error = source["error"];
+	    }
+	}
+	export class PublicIPInfo {
+	    ip: string;
+	    isp: string;
+	    country: string;
+	    city: string;
+	    asn: string;
+	    checkedAt: number;
+	
+	    static createFrom(source: any = {}) {
+	        return new PublicIPInfo(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.ip = source["ip"];
+	        this.isp = source["isp"];
+	        this.country = source["country"];
+	        this.city = source["city"];
+	        this.asn = source["asn"];
+	        this.checkedAt = source["checkedAt"];
+	    }
+	}
+	export class TracerouteHop {
+	    hop: number;
+	    ip: string;
+	    hostname: string;
+	    rttMs: number;
+	    timeout: boolean;
+	
+	    static createFrom(source: any = {}) {
+	        return new TracerouteHop(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.hop = source["hop"];
+	        this.ip = source["ip"];
+	        this.hostname = source["hostname"];
+	        this.rttMs = source["rttMs"];
+	        this.timeout = source["timeout"];
+	    }
+	}
+
+}
+

@@ -7,6 +7,13 @@ import type {
   ScanConfig,
   ScanProgress,
   TracerouteHop,
+  WanDNSResult,
+  WanHealthCheckResult,
+  WanHeartbeat,
+  WanPingSample,
+  WanProbeResult,
+  WanPublicIPInfo,
+  WanTracerouteHop,
 } from '../types/lan';
 
 declare global {
@@ -46,6 +53,15 @@ declare global {
           ClearAlerts(): Promise<void>;
           ExportReport(format: string): Promise<string>;
           SaveReportToFile(format: string): Promise<string>;
+          GetWANHeartbeat(): Promise<WanHeartbeat>;
+          RefreshWANHeartbeat(): Promise<WanHeartbeat>;
+          GetWANInfo(): Promise<WanPublicIPInfo>;
+          RunWANHealthCheck(): Promise<WanHealthCheckResult>;
+          StartWANPing(targets: string[]): Promise<void>;
+          StopWANPing(): Promise<void>;
+          RunWANTraceroute(target: string): Promise<WanTracerouteHop[]>;
+          RunWANDNSLookup(domain: string, recordType: string, server: string): Promise<WanDNSResult>;
+          RunWANEndpointProbe(target: string, port: number): Promise<WanProbeResult>;
         };
       };
     };
@@ -295,5 +311,81 @@ export const api = {
   onLivePingSample(cb: (sample: LivePingSample) => void): () => void {
     if (!window.runtime?.EventsOn) return () => {};
     return window.runtime.EventsOn('ping:sample', (data) => cb(data as LivePingSample));
+  },
+
+  async getWANHeartbeat(): Promise<WanHeartbeat> {
+    const app = getApp();
+    if (!app) {
+      return { online: false, target: '1.1.1.1', rttMs: 0, checkedAt: 0 };
+    }
+    return app.GetWANHeartbeat();
+  },
+
+  async refreshWANHeartbeat(): Promise<WanHeartbeat> {
+    const app = getApp();
+    if (!app) {
+      return { online: false, target: '1.1.1.1', rttMs: 0, checkedAt: 0 };
+    }
+    return app.RefreshWANHeartbeat();
+  },
+
+  async getWANInfo(): Promise<WanPublicIPInfo> {
+    const app = getApp();
+    if (!app) {
+      return { ip: '—', isp: '—', country: '', city: '', asn: '', checkedAt: 0 };
+    }
+    return app.GetWANInfo();
+  },
+
+  async runWANHealthCheck(): Promise<WanHealthCheckResult> {
+    const app = getApp();
+    if (!app) {
+      return { status: 'offline', summary: '非桌面環境', steps: [], checkedAt: Date.now() };
+    }
+    return app.RunWANHealthCheck();
+  },
+
+  async startWANPing(targets: string[]): Promise<void> {
+    const app = getApp();
+    if (!app) return;
+    return app.StartWANPing(targets);
+  },
+
+  async stopWANPing(): Promise<void> {
+    const app = getApp();
+    if (!app) return;
+    return app.StopWANPing();
+  },
+
+  async runWANTraceroute(target: string): Promise<WanTracerouteHop[]> {
+    const app = getApp();
+    if (!app) return [];
+    return (await app.RunWANTraceroute(target)) ?? [];
+  },
+
+  async runWANDNSLookup(domain: string, recordType: string, server: string): Promise<WanDNSResult> {
+    const app = getApp();
+    if (!app) {
+      return { domain, recordType, server, elapsedMs: 0, records: [], error: '非桌面環境' };
+    }
+    return app.RunWANDNSLookup(domain, recordType, server);
+  },
+
+  async runWANEndpointProbe(target: string, port: number): Promise<WanProbeResult> {
+    const app = getApp();
+    if (!app) {
+      return { target, port, scheme: 'https', reachable: false, tcpMs: 0, error: '非桌面環境' };
+    }
+    return app.RunWANEndpointProbe(target, port);
+  },
+
+  onWANHeartbeat(cb: (hb: WanHeartbeat) => void): () => void {
+    if (!window.runtime?.EventsOn) return () => {};
+    return window.runtime.EventsOn('wan:heartbeat', (data) => cb(data as WanHeartbeat));
+  },
+
+  onWANPingBatch(cb: (batch: WanPingSample[]) => void): () => void {
+    if (!window.runtime?.EventsOn) return () => {};
+    return window.runtime.EventsOn('wan:ping_batch', (data) => cb((data as WanPingSample[]) ?? []));
   },
 };
