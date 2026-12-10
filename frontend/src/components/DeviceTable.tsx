@@ -352,30 +352,30 @@ export function DeviceTable({
           <table className="data-table">
             <thead>
               <tr>
-                <th style={{ width: '34px' }} title="釘選重要主機置頂" />
-                <th style={{ width: '68px' }} className="sortable-th" onClick={() => handleSort('status')}>
+                <th style={{ width: '32px' }} title="釘選重要主機置頂" />
+                <th style={{ width: '64px' }} className="sortable-th" onClick={() => handleSort('status')}>
                   <span className="th-inner">狀態 {renderSortIcon('status')}</span>
                 </th>
-                <th style={{ width: '98px' }} className="sortable-th" onClick={() => handleSort('type')}>
+                <th style={{ width: '88px' }} className="sortable-th" onClick={() => handleSort('type')}>
                   <span className="th-inner">種類 {renderSortIcon('type')}</span>
                 </th>
-                <th style={{ width: '122px' }} className="sortable-th" onClick={() => handleSort('ip')}>
+                <th style={{ width: '158px' }} className="sortable-th" onClick={() => handleSort('ip')}>
                   <span className="th-inner">IP 位址 {renderSortIcon('ip')}</span>
                 </th>
-                <th style={{ width: '180px' }} className="sortable-th" onClick={() => handleSort('name')}>
+                <th style={{ width: '175px' }} className="sortable-th" onClick={() => handleSort('name')}>
                   <span className="th-inner">主機名稱 / 信任 {renderSortIcon('name')}</span>
                 </th>
-                <th style={{ width: '164px' }}>MAC 與網卡廠商</th>
-                <th style={{ width: '130px' }} className="align-right sortable-th" onClick={() => handleSort('rtt')}>
+                <th style={{ width: '160px' }}>MAC 與網卡廠商</th>
+                <th style={{ width: '126px' }} className="align-right sortable-th" onClick={() => handleSort('rtt')}>
                   <span className="th-inner">延遲 / 趨勢 {renderSortIcon('rtt')}</span>
                 </th>
-                <th style={{ width: '64px' }} className="align-right sortable-th" onClick={() => handleSort('uptime')}>
+                <th style={{ width: '60px' }} className="align-right sortable-th" onClick={() => handleSort('uptime')}>
                   <span className="th-inner">可用率 {renderSortIcon('uptime')}</span>
                 </th>
                 <th className="sortable-th" onClick={() => handleSort('ports')}>
                   <span className="th-inner">開放 Port {renderSortIcon('ports')}</span>
                 </th>
-                <th style={{ width: '76px' }} className="align-right sortable-th" onClick={() => handleSort('lastSeen')}>
+                <th style={{ width: '74px' }} className="align-right sortable-th" onClick={() => handleSort('lastSeen')}>
                   <span className="th-inner">最後在線 {renderSortIcon('lastSeen')}</span>
                 </th>
               </tr>
@@ -424,7 +424,15 @@ export function DeviceTable({
                         <span>{meta.short}</span>
                       </span>
                     </td>
-                    <td className="tabular-mono" style={{ fontWeight: 500 }}>
+                    <td
+                      className="tabular-mono"
+                      style={{
+                        fontSize: '14.5px',
+                        fontWeight: 600,
+                        letterSpacing: '-0.01em',
+                        color: 'var(--text-primary)',
+                      }}
+                    >
                       {h.ip}
                     </td>
                     <td>

@@ -17,7 +17,14 @@ var assets embed.FS
 //go:embed build/appicon.png
 var appIcon []byte
 
+//go:embed frontend/public/appicon.png
+var linuxIcon []byte
+
 func main() {
+	// On Linux (especially Wayland/GNOME/KDE), register ~/.local/share/applications/lan-radar.desktop
+	// and icon before GTK maps the window so the taskbar/dock displays the custom icon.
+	ensureLinuxDesktopEntry(linuxIcon)
+
 	app := NewApp()
 
 	err := wails.Run(&options.App{
@@ -36,7 +43,8 @@ func main() {
 			app,
 		},
 		Linux: &linux.Options{
-			Icon: appIcon,
+			Icon:        linuxIcon,
+			ProgramName: "lan-radar",
 		},
 		Mac: &mac.Options{
 			TitleBar: mac.TitleBarDefault(),
