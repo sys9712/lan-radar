@@ -1452,3 +1452,18 @@ select option {
   font-size: 12.5px;
   word-break: break-all;
 }
+
+/* v5: VLAN Tag Badge */
+.vlan-tag {
+  display: inline-flex;
+  align-items: center;
+  height: 18px;
+  padding: 0 6px;
+  border-radius: var(--radius-sm);
+  border: 1px solid transparent;
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  font-weight: 600;
+  white-space: nowrap;
+  flex-shrink: 0;
+}

@@ -67,6 +67,17 @@ type TracerouteHop struct {
 	Timeout bool    `json:"timeout"`
 }
 
+// VLANProfile represents a user-managed VLAN / subnet definition.
+type VLANProfile struct {
+	ID      string `json:"id"`
+	VLANID  int    `json:"vlanId"`
+	Name    string `json:"name"`
+	CIDR    string `json:"cidr"`
+	Gateway string `json:"gateway"`
+	Color   string `json:"color"`
+	Note    string `json:"note"`
+}
+
 // Host represents a tracked LAN device keyed primarily by MAC address (fallback to IP).
 type Host struct {
 	ID               string          `json:"id"`

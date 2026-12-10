@@ -7,11 +7,12 @@ import {
   Square,
   Sun,
 } from 'lucide-react';
-import type { NetworkInterface, ScanConfig, ScanProgress } from '../types/lan';
+import type { NetworkInterface, ScanConfig, ScanProgress, VLANProfile } from '../types/lan';
 import { CustomSelect, type SelectOption } from './CustomSelect';
 
 interface TopBarProps {
   interfaces: NetworkInterface[];
+  vlans: VLANProfile[];
   config: ScanConfig;
   progress: ScanProgress;
   nextScanAt: number;
@@ -41,6 +42,7 @@ const AUTO_INTERVAL_OPTIONS: SelectOption<number>[] = [
 
 export function TopBar({
   interfaces,
+  vlans,
   config,
   progress,
   nextScanAt,
@@ -87,11 +89,16 @@ export function TopBar({
           value={config.cidr}
           onChange={(e) => onCidrChange(e.target.value)}
           placeholder="192.168.1.0/24"
-          title="輸入目標網段 CIDR（例如 192.168.1.0/24）或 IP 範圍"
+          title="輸入目標網段 CIDR（或從下拉選擇本機網卡 / 已建立的 VLAN）"
           aria-label="目標網段 CIDR"
           disabled={progress.scanning}
         />
         <datalist id="lan-interfaces">
+          {vlans.map((v) => (
+            <option key={`vlan-${v.id}`} value={v.cidr}>
+              VLAN {v.vlanId} · {v.name} ({v.cidr})
+            </option>
+          ))}
           {interfaces.map((iface) => (
             <option key={`${iface.name}-${iface.cidr}`} value={iface.cidr}>
               {iface.name} ({iface.ip})

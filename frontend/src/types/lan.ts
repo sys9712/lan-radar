@@ -210,4 +210,110 @@ export interface WanProbeResult {
   error?: string;
 }
 
-export type NavTab = 'devices' | 'map' | 'ports' | 'alerts' | 'wan' | 'settings';
+export interface VLANProfile {
+  id: string;
+  vlanId: number;
+  name: string;
+  cidr: string;
+  gateway: string;
+  color: string;
+  note: string;
+}
+
+export interface LocalVLANInterface {
+  name: string;
+  vlanId: number;
+  parent: string;
+  ips: string[];
+  mac: string;
+  mtu: number;
+  up: boolean;
+}
+
+export interface VLANReachability {
+  profileId: string;
+  vlanId: number;
+  name: string;
+  cidr: string;
+  gateway: string;
+  reachable: boolean;
+  rttMs: number;
+  sameL2: boolean;
+  status: 'reachable' | 'isolated' | 'no_gateway';
+  note: string;
+}
+
+export interface InterfaceDetail {
+  name: string;
+  up: boolean;
+  loopback: boolean;
+  mtu: number;
+  mac: string;
+  ipv4: string[];
+  ipv6: string[];
+  flags: string;
+  vlanId: number;
+}
+
+export interface RouteEntry {
+  destination: string;
+  gateway: string;
+  interface: string;
+  metric: string;
+  raw: string;
+}
+
+export interface ARPEntry {
+  ip: string;
+  mac: string;
+  vendor: string;
+}
+
+export interface ListeningPort {
+  protocol: string;
+  localAddr: string;
+  port: number;
+  process: string;
+}
+
+export interface SubnetInfo {
+  cidr: string;
+  inputIp: string;
+  network: string;
+  broadcast: string;
+  firstUsable: string;
+  lastUsable: string;
+  subnetMask: string;
+  wildcardMask: string;
+  prefix: number;
+  totalIps: number;
+  usableHosts: number;
+  class: string;
+  isPrivate: boolean;
+}
+
+export interface MTUStep {
+  payloadSize: number;
+  mtuSize: number;
+  success: boolean;
+}
+
+export interface MTUResult {
+  target: string;
+  maxPayload: number;
+  optimalMtu: number;
+  steps: MTUStep[];
+  recommendation: string;
+  error?: string;
+}
+
+export interface SpeedTestResult {
+  url: string;
+  bytes: number;
+  elapsedMs: number;
+  mbps: number;
+  ttfbMs: number;
+  error?: string;
+}
+
+export type NavTab = 'devices' | 'map' | 'ports' | 'alerts' | 'wan' | 'toolbox' | 'settings';

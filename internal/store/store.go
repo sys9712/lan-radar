@@ -107,6 +107,16 @@ CREATE TABLE IF NOT EXISTS settings (
 	key TEXT PRIMARY KEY,
 	value TEXT NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS vlans (
+	id TEXT PRIMARY KEY,
+	vlan_id INTEGER NOT NULL,
+	name TEXT NOT NULL,
+	cidr TEXT NOT NULL,
+	gateway TEXT NOT NULL DEFAULT '',
+	color TEXT NOT NULL DEFAULT '#3b82f6',
+	note TEXT NOT NULL DEFAULT ''
+);
 `
 	if _, err := s.db.Exec(schema); err != nil {
 		return err
@@ -502,4 +512,52 @@ func ExportJSON(hosts []model.Host) (string, error) {
 		return "", err
 	}
 	return string(b), nil
+}
+
+// LoadVLANs returns all saved VLAN profiles ordered by VLAN ID.
+func (s *Store) LoadVLANs() ([]model.VLANProfile, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	rows, err := s.db.Query(`SELECT id, vlan_id, name, cidr, gateway, color, note FROM vlans ORDER BY vlan_id ASC, name ASC`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	list := make([]model.VLANProfile, 0)
+	for rows.Next() {
+		var v model.VLANProfile
+		if err := rows.Scan(&v.ID, &v.VLANID, &v.Name, &v.CIDR, &v.Gateway, &v.Color, &v.Note); err != nil {
+			return nil, err
+		}
+		list = append(list, v)
+	}
+	return list, rows.Err()
+}
+
+// SaveVLAN upserts a VLAN profile.
+func (s *Store) SaveVLAN(v model.VLANProfile) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	_, err := s.db.Exec(`
+		INSERT INTO vlans (id, vlan_id, name, cidr, gateway, color, note)
+		VALUES (?, ?, ?, ?, ?, ?, ?)
+		ON CONFLICT(id) DO UPDATE SET
+			vlan_id = excluded.vlan_id,
+			name = excluded.name,
+			cidr = excluded.cidr,
+			gateway = excluded.gateway,
+			color = excluded.color,
+			note = excluded.note
+	`, v.ID, v.VLANID, v.Name, v.CIDR, v.Gateway, v.Color, v.Note)
+	return err
+}
+
+// DeleteVLAN removes a VLAN profile by ID.
+func (s *Store) DeleteVLAN(id string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	_, err := s.db.Exec(`DELETE FROM vlans WHERE id = ?`, id)
+	return err
 }

@@ -11,6 +11,7 @@ import type {
   ScanConfig,
   ScanProgress,
   TracerouteHop,
+  VLANProfile,
   WanHeartbeat,
 } from './types/lan';
 import { TopBar } from './components/TopBar';
@@ -22,6 +23,7 @@ import { NetworkMapView } from './components/NetworkMapView';
 import { PortsView } from './components/PortsView';
 import { AlertsView } from './components/AlertsView';
 import { WanDiagnosticsView } from './components/WanDiagnosticsView';
+import { ToolboxView } from './components/ToolboxView';
 import { SettingsView } from './components/SettingsView';
 
 interface ToastMsg {
@@ -71,6 +73,7 @@ export function App() {
   const [theme, setTheme] = useState<'dark' | 'light'>('dark');
   const [activeTab, setActiveTab] = useState<NavTab>('devices');
   const [interfaces, setInterfaces] = useState<NetworkInterface[]>([]);
+  const [vlans, setVlans] = useState<VLANProfile[]>([]);
   const [config, setConfig] = useState<ScanConfig>(DEFAULT_CONFIG);
   const [hosts, setHosts] = useState<Host[]>([]);
   const [summary, setSummary] = useState<DashboardSummary>(DEFAULT_SUMMARY);
@@ -115,13 +118,14 @@ export function App() {
     let active = true;
     (async () => {
       try {
-        const [ifaces, cfg, hostList, sum, alertList, hb] = await Promise.all([
+        const [ifaces, cfg, hostList, sum, alertList, hb, vlanList] = await Promise.all([
           api.getInterfaces(),
           api.getConfig(),
           api.getHosts(),
           api.getSummary(),
           api.getAlerts(),
           api.getWANHeartbeat(),
+          api.getVLANs(),
         ]);
         if (!active) return;
         setInterfaces(ifaces);
@@ -130,6 +134,7 @@ export function App() {
         setSummary(sum);
         setAlerts(alertList);
         setWanHeartbeat(hb);
+        setVlans(vlanList);
       } catch (err) {
         pushToast('初始化失敗', String(err));
       }
@@ -137,6 +142,7 @@ export function App() {
 
     const offProgress = api.onScanProgress((p) => setProgress(p));
     const offWanHb = api.onWANHeartbeat((hb) => setWanHeartbeat(hb));
+    const offVlans = api.onVLANsUpdated((list) => setVlans(list));
     const offHostFound = api.onHostFound((found) => {
       setHosts((prev) => {
         const idx = prev.findIndex((h) => h.ip === found.ip || h.id === found.id);
@@ -182,6 +188,7 @@ export function App() {
       active = false;
       offProgress();
       offWanHb();
+      offVlans();
       offHostFound();
       offHosts();
       offSummary();
@@ -465,6 +472,7 @@ export function App() {
     <div className="app-shell">
       <TopBar
         interfaces={interfaces}
+        vlans={vlans}
         config={config}
         progress={progress}
         nextScanAt={summary.nextScanAt}
@@ -496,6 +504,7 @@ export function App() {
               <div className="split-view">
                 <DeviceTable
                   hosts={hosts}
+                  vlans={vlans}
                   cidr={config.cidr}
                   selectedHostId={selectedHostId}
                   searchQuery={searchQuery}
@@ -557,6 +566,20 @@ export function App() {
                 hosts.find((h) => h.online && (h.ip.endsWith('.1') || h.ip.endsWith('.254')))?.ip ||
                 ''
               }
+              onNotify={pushToast}
+            />
+          )}
+
+          {activeTab === 'toolbox' && (
+            <ToolboxView
+              vlans={vlans}
+              onScanVLAN={(cidr) => {
+                setConfig((c) => ({ ...c, cidr }));
+                setActiveTab('devices');
+                void api.startScan(cidr, config.portPreset, config.customPorts).catch((err) =>
+                  pushToast('無法啟動 VLAN 掃描', String(err))
+                );
+              }}
               onNotify={pushToast}
             />
           )}

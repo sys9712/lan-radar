@@ -256,6 +256,286 @@ export namespace model {
 	        this.timeout = source["timeout"];
 	    }
 	}
+	export class VLANProfile {
+	    id: string;
+	    vlanId: number;
+	    name: string;
+	    cidr: string;
+	    gateway: string;
+	    color: string;
+	    note: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new VLANProfile(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.id = source["id"];
+	        this.vlanId = source["vlanId"];
+	        this.name = source["name"];
+	        this.cidr = source["cidr"];
+	        this.gateway = source["gateway"];
+	        this.color = source["color"];
+	        this.note = source["note"];
+	    }
+	}
+
+}
+
+export namespace toolbox {
+	
+	export class ARPEntry {
+	    ip: string;
+	    mac: string;
+	    vendor: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new ARPEntry(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.ip = source["ip"];
+	        this.mac = source["mac"];
+	        this.vendor = source["vendor"];
+	    }
+	}
+	export class InterfaceDetail {
+	    name: string;
+	    up: boolean;
+	    loopback: boolean;
+	    mtu: number;
+	    mac: string;
+	    ipv4: string[];
+	    ipv6: string[];
+	    flags: string;
+	    vlanId: number;
+	
+	    static createFrom(source: any = {}) {
+	        return new InterfaceDetail(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.name = source["name"];
+	        this.up = source["up"];
+	        this.loopback = source["loopback"];
+	        this.mtu = source["mtu"];
+	        this.mac = source["mac"];
+	        this.ipv4 = source["ipv4"];
+	        this.ipv6 = source["ipv6"];
+	        this.flags = source["flags"];
+	        this.vlanId = source["vlanId"];
+	    }
+	}
+	export class ListeningPort {
+	    protocol: string;
+	    localAddr: string;
+	    port: number;
+	    process: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new ListeningPort(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.protocol = source["protocol"];
+	        this.localAddr = source["localAddr"];
+	        this.port = source["port"];
+	        this.process = source["process"];
+	    }
+	}
+	export class LocalVLANInterface {
+	    name: string;
+	    vlanId: number;
+	    parent: string;
+	    ips: string[];
+	    mac: string;
+	    mtu: number;
+	    up: boolean;
+	
+	    static createFrom(source: any = {}) {
+	        return new LocalVLANInterface(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.name = source["name"];
+	        this.vlanId = source["vlanId"];
+	        this.parent = source["parent"];
+	        this.ips = source["ips"];
+	        this.mac = source["mac"];
+	        this.mtu = source["mtu"];
+	        this.up = source["up"];
+	    }
+	}
+	export class MTUStep {
+	    payloadSize: number;
+	    mtuSize: number;
+	    success: boolean;
+	
+	    static createFrom(source: any = {}) {
+	        return new MTUStep(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.payloadSize = source["payloadSize"];
+	        this.mtuSize = source["mtuSize"];
+	        this.success = source["success"];
+	    }
+	}
+	export class MTUResult {
+	    target: string;
+	    maxPayload: number;
+	    optimalMtu: number;
+	    steps: MTUStep[];
+	    recommendation: string;
+	    error?: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new MTUResult(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.target = source["target"];
+	        this.maxPayload = source["maxPayload"];
+	        this.optimalMtu = source["optimalMtu"];
+	        this.steps = this.convertValues(source["steps"], MTUStep);
+	        this.recommendation = source["recommendation"];
+	        this.error = source["error"];
+	    }
+	
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
+	}
+	
+	export class RouteEntry {
+	    destination: string;
+	    gateway: string;
+	    interface: string;
+	    metric: string;
+	    raw: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new RouteEntry(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.destination = source["destination"];
+	        this.gateway = source["gateway"];
+	        this.interface = source["interface"];
+	        this.metric = source["metric"];
+	        this.raw = source["raw"];
+	    }
+	}
+	export class SpeedTestResult {
+	    url: string;
+	    bytes: number;
+	    elapsedMs: number;
+	    mbps: number;
+	    ttfbMs: number;
+	    error?: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new SpeedTestResult(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.url = source["url"];
+	        this.bytes = source["bytes"];
+	        this.elapsedMs = source["elapsedMs"];
+	        this.mbps = source["mbps"];
+	        this.ttfbMs = source["ttfbMs"];
+	        this.error = source["error"];
+	    }
+	}
+	export class SubnetInfo {
+	    cidr: string;
+	    inputIp: string;
+	    network: string;
+	    broadcast: string;
+	    firstUsable: string;
+	    lastUsable: string;
+	    subnetMask: string;
+	    wildcardMask: string;
+	    prefix: number;
+	    totalIps: number;
+	    usableHosts: number;
+	    class: string;
+	    isPrivate: boolean;
+	
+	    static createFrom(source: any = {}) {
+	        return new SubnetInfo(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.cidr = source["cidr"];
+	        this.inputIp = source["inputIp"];
+	        this.network = source["network"];
+	        this.broadcast = source["broadcast"];
+	        this.firstUsable = source["firstUsable"];
+	        this.lastUsable = source["lastUsable"];
+	        this.subnetMask = source["subnetMask"];
+	        this.wildcardMask = source["wildcardMask"];
+	        this.prefix = source["prefix"];
+	        this.totalIps = source["totalIps"];
+	        this.usableHosts = source["usableHosts"];
+	        this.class = source["class"];
+	        this.isPrivate = source["isPrivate"];
+	    }
+	}
+	export class VLANReachability {
+	    profileId: string;
+	    vlanId: number;
+	    name: string;
+	    cidr: string;
+	    gateway: string;
+	    reachable: boolean;
+	    rttMs: number;
+	    sameL2: boolean;
+	    status: string;
+	    note: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new VLANReachability(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.profileId = source["profileId"];
+	        this.vlanId = source["vlanId"];
+	        this.name = source["name"];
+	        this.cidr = source["cidr"];
+	        this.gateway = source["gateway"];
+	        this.reachable = source["reachable"];
+	        this.rttMs = source["rttMs"];
+	        this.sameL2 = source["sameL2"];
+	        this.status = source["status"];
+	        this.note = source["note"];
+	    }
+	}
 
 }
 

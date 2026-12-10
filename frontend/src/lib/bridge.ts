@@ -1,12 +1,22 @@
 import type {
+  ARPEntry,
   AlertEvent,
   DashboardSummary,
   Host,
+  InterfaceDetail,
+  ListeningPort,
   LivePingSample,
+  LocalVLANInterface,
+  MTUResult,
   NetworkInterface,
+  RouteEntry,
   ScanConfig,
   ScanProgress,
+  SpeedTestResult,
+  SubnetInfo,
   TracerouteHop,
+  VLANProfile,
+  VLANReachability,
   WanDNSResult,
   WanHealthCheckResult,
   WanHeartbeat,
@@ -62,6 +72,21 @@ declare global {
           RunWANTraceroute(target: string): Promise<WanTracerouteHop[]>;
           RunWANDNSLookup(domain: string, recordType: string, server: string): Promise<WanDNSResult>;
           RunWANEndpointProbe(target: string, port: number): Promise<WanProbeResult>;
+          GetVLANs(): Promise<VLANProfile[]>;
+          SaveVLAN(v: VLANProfile): Promise<VLANProfile>;
+          DeleteVLAN(id: string): Promise<void>;
+          DetectLocalVLANs(): Promise<LocalVLANInterface[]>;
+          TestVLANReachability(): Promise<VLANReachability[]>;
+          GetLocalInterfacesDetail(): Promise<InterfaceDetail[]>;
+          GetRoutingTable(): Promise<RouteEntry[]>;
+          GetARPTableEntries(): Promise<ARPEntry[]>;
+          GetLocalListeningPorts(): Promise<ListeningPort[]>;
+          CalculateSubnet(cidr: string): Promise<SubnetInfo>;
+          SplitSubnet(cidr: string, newPrefix: number): Promise<SubnetInfo[]>;
+          ProbePathMTU(target: string): Promise<MTUResult>;
+          RunSpeedTest(sizeMB: number): Promise<SpeedTestResult>;
+          GenerateDiagnosticReport(): Promise<string>;
+          SaveDiagnosticReportToFile(): Promise<string>;
         };
       };
     };
@@ -387,5 +412,106 @@ export const api = {
   onWANPingBatch(cb: (batch: WanPingSample[]) => void): () => void {
     if (!window.runtime?.EventsOn) return () => {};
     return window.runtime.EventsOn('wan:ping_batch', (data) => cb((data as WanPingSample[]) ?? []));
+  },
+
+  async getVLANs(): Promise<VLANProfile[]> {
+    const app = getApp();
+    if (!app) return [];
+    return (await app.GetVLANs()) ?? [];
+  },
+
+  async saveVLAN(v: VLANProfile): Promise<VLANProfile> {
+    const app = getApp();
+    if (!app) return v;
+    return app.SaveVLAN(v);
+  },
+
+  async deleteVLAN(id: string): Promise<void> {
+    const app = getApp();
+    if (!app) return;
+    return app.DeleteVLAN(id);
+  },
+
+  async detectLocalVLANs(): Promise<LocalVLANInterface[]> {
+    const app = getApp();
+    if (!app) return [];
+    return (await app.DetectLocalVLANs()) ?? [];
+  },
+
+  async testVLANReachability(): Promise<VLANReachability[]> {
+    const app = getApp();
+    if (!app) return [];
+    return (await app.TestVLANReachability()) ?? [];
+  },
+
+  async getLocalInterfacesDetail(): Promise<InterfaceDetail[]> {
+    const app = getApp();
+    if (!app) return [];
+    return (await app.GetLocalInterfacesDetail()) ?? [];
+  },
+
+  async getRoutingTable(): Promise<RouteEntry[]> {
+    const app = getApp();
+    if (!app) return [];
+    return (await app.GetRoutingTable()) ?? [];
+  },
+
+  async getARPTableEntries(): Promise<ARPEntry[]> {
+    const app = getApp();
+    if (!app) return [];
+    return (await app.GetARPTableEntries()) ?? [];
+  },
+
+  async getLocalListeningPorts(): Promise<ListeningPort[]> {
+    const app = getApp();
+    if (!app) return [];
+    return (await app.GetLocalListeningPorts()) ?? [];
+  },
+
+  async calculateSubnet(cidr: string): Promise<SubnetInfo> {
+    const app = getApp();
+    if (!app) {
+      throw new Error('非桌面環境');
+    }
+    return app.CalculateSubnet(cidr);
+  },
+
+  async splitSubnet(cidr: string, newPrefix: number): Promise<SubnetInfo[]> {
+    const app = getApp();
+    if (!app) return [];
+    return (await app.SplitSubnet(cidr, newPrefix)) ?? [];
+  },
+
+  async probePathMTU(target: string): Promise<MTUResult> {
+    const app = getApp();
+    if (!app) {
+      return { target, maxPayload: 0, optimalMtu: 0, steps: [], recommendation: '', error: '非桌面環境' };
+    }
+    return app.ProbePathMTU(target);
+  },
+
+  async runSpeedTest(sizeMB: number): Promise<SpeedTestResult> {
+    const app = getApp();
+    if (!app) {
+      return { url: '', bytes: 0, elapsedMs: 0, mbps: 0, ttfbMs: 0, error: '非桌面環境' };
+    }
+    return app.RunSpeedTest(sizeMB);
+  },
+
+  async generateDiagnosticReport(): Promise<string> {
+    const app = getApp();
+    if (!app) return '';
+    return app.GenerateDiagnosticReport();
+  },
+
+  async saveDiagnosticReportToFile(): Promise<string> {
+    const app = getApp();
+    if (!app) return '';
+    return app.SaveDiagnosticReportToFile();
+  },
+
+  onVLANsUpdated(cb: (vlans: VLANProfile[]) => void): () => void {
+    if (!window.runtime?.EventsOn) return () => {};
+    return window.runtime.EventsOn('vlans:updated', (data) => cb((data as VLANProfile[]) ?? []));
   },
 };

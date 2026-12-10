@@ -9,12 +9,13 @@ import {
   ShieldCheck,
   Trash2,
 } from 'lucide-react';
-import type { DeviceType, Host } from '../types/lan';
+import type { DeviceType, Host, VLANProfile } from '../types/lan';
 import {
   DEVICE_TYPE_META,
   DEVICE_TYPE_OPTIONS,
   getEffectiveDeviceType,
 } from '../lib/deviceTypes';
+import { findMatchingVLAN } from '../lib/vlanMatch';
 import { CustomSelect, type SelectOption } from './CustomSelect';
 import { Sparkline } from './Sparkline';
 
@@ -24,6 +25,7 @@ type SortDir = 'asc' | 'desc';
 
 interface DeviceTableProps {
   hosts: Host[];
+  vlans: VLANProfile[];
   cidr: string;
   selectedHostId: string | null;
   searchQuery: string;
@@ -86,6 +88,7 @@ function extractSubnetPrefix(cidr: string): string {
 
 export function DeviceTable({
   hosts,
+  vlans,
   cidr,
   selectedHostId,
   searchQuery,
@@ -106,13 +109,28 @@ export function DeviceTable({
 }: DeviceTableProps) {
   const [sortKey, setSortKey] = useState<SortKey>('ip');
   const [sortDir, setSortDir] = useState<SortDir>('asc');
+  const [vlanFilter, setVlanFilter] = useState<string>('all');
 
   const subnetPrefix = useMemo(() => extractSubnetPrefix(cidr), [cidr]);
 
+  const vlanFilterOptions = useMemo<SelectOption<string>[]>(
+    () => [
+      { value: 'all', label: '所有 VLAN' },
+      ...vlans.map((v) => ({ value: v.id, label: `VLAN ${v.vlanId} · ${v.name}` })),
+    ],
+    [vlans]
+  );
+
   const scopedHosts = useMemo(() => {
-    if (!subnetOnly || !subnetPrefix) return hosts;
-    return hosts.filter((h) => h.ip.startsWith(subnetPrefix));
-  }, [hosts, subnetOnly, subnetPrefix]);
+    let list = hosts;
+    if (subnetOnly && subnetPrefix) {
+      list = list.filter((h) => h.ip.startsWith(subnetPrefix));
+    }
+    if (vlanFilter !== 'all') {
+      list = list.filter((h) => findMatchingVLAN(h.ip, vlans)?.id === vlanFilter);
+    }
+    return list;
+  }, [hosts, subnetOnly, subnetPrefix, vlanFilter, vlans]);
 
   const counts = {
     all: scopedHosts.length,
@@ -230,6 +248,17 @@ export function DeviceTable({
             minWidth={122}
           />
 
+          {vlans.length > 0 && (
+            <CustomSelect
+              value={vlanFilter}
+              options={vlanFilterOptions}
+              onChange={setVlanFilter}
+              ariaLabel="依 VLAN 篩選"
+              compact
+              minWidth={128}
+            />
+          )}
+
           <button
             type="button"
             className={`filter-pill ${subnetOnly ? 'active' : ''}`}
@@ -316,7 +345,7 @@ export function DeviceTable({
           <div style={{ fontSize: '14px', fontWeight: 600, color: 'var(--text-primary)' }}>
             沒有符合篩選條件的裝置
           </div>
-          <div style={{ fontSize: '12.5px' }}>請調整關鍵字、網段範圍或狀態 / 種類篩選條件。</div>
+          <div style={{ fontSize: '12.5px' }}>請調整關鍵字、網段範圍或狀態 / 種類 / VLAN 篩選條件。</div>
         </div>
       ) : (
         <div className="table-scroll">
@@ -333,20 +362,20 @@ export function DeviceTable({
                 <th style={{ width: '122px' }} className="sortable-th" onClick={() => handleSort('ip')}>
                   <span className="th-inner">IP 位址 {renderSortIcon('ip')}</span>
                 </th>
-                <th style={{ width: '165px' }} className="sortable-th" onClick={() => handleSort('name')}>
+                <th style={{ width: '180px' }} className="sortable-th" onClick={() => handleSort('name')}>
                   <span className="th-inner">主機名稱 / 信任 {renderSortIcon('name')}</span>
                 </th>
-                <th style={{ width: '168px' }}>MAC 與網卡廠商</th>
-                <th style={{ width: '132px' }} className="align-right sortable-th" onClick={() => handleSort('rtt')}>
+                <th style={{ width: '164px' }}>MAC 與網卡廠商</th>
+                <th style={{ width: '130px' }} className="align-right sortable-th" onClick={() => handleSort('rtt')}>
                   <span className="th-inner">延遲 / 趨勢 {renderSortIcon('rtt')}</span>
                 </th>
-                <th style={{ width: '66px' }} className="align-right sortable-th" onClick={() => handleSort('uptime')}>
+                <th style={{ width: '64px' }} className="align-right sortable-th" onClick={() => handleSort('uptime')}>
                   <span className="th-inner">可用率 {renderSortIcon('uptime')}</span>
                 </th>
                 <th className="sortable-th" onClick={() => handleSort('ports')}>
                   <span className="th-inner">開放 Port {renderSortIcon('ports')}</span>
                 </th>
-                <th style={{ width: '78px' }} className="align-right sortable-th" onClick={() => handleSort('lastSeen')}>
+                <th style={{ width: '76px' }} className="align-right sortable-th" onClick={() => handleSort('lastSeen')}>
                   <span className="th-inner">最後在線 {renderSortIcon('lastSeen')}</span>
                 </th>
               </tr>
@@ -361,6 +390,7 @@ export function DeviceTable({
                 const visiblePorts = h.ports.slice(0, 3);
                 const extraCount = h.ports.length - visiblePorts.length;
                 const uptime = getUptimePct(h);
+                const matchedVLAN = findMatchingVLAN(h.ip, vlans);
 
                 return (
                   <tr
@@ -398,7 +428,7 @@ export function DeviceTable({
                       {h.ip}
                     </td>
                     <td>
-                      <div style={{ display: 'flex', alignItems: 'center', gap: '6px', overflow: 'hidden' }}>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '5px', overflow: 'hidden' }}>
                         {!h.trusted ? (
                           <span
                             title="未信任陌生裝置（點擊詳情可標記為已信任）"
@@ -412,6 +442,19 @@ export function DeviceTable({
                             style={{ color: 'var(--status-online)', flexShrink: 0, display: 'inline-flex', opacity: 0.85 }}
                           >
                             <ShieldCheck size={13} />
+                          </span>
+                        )}
+                        {matchedVLAN && (
+                          <span
+                            className="vlan-tag"
+                            style={{
+                              background: `${matchedVLAN.color}22`,
+                              color: matchedVLAN.color,
+                              borderColor: `${matchedVLAN.color}55`,
+                            }}
+                            title={`VLAN ${matchedVLAN.vlanId} · ${matchedVLAN.name} (${matchedVLAN.cidr})`}
+                          >
+                            V{matchedVLAN.vlanId}
                           </span>
                         )}
                         <span

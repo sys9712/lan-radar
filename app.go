@@ -15,6 +15,7 @@ import (
 	"github.com/sys9712/lan-radar/internal/network"
 	"github.com/sys9712/lan-radar/internal/scanner"
 	"github.com/sys9712/lan-radar/internal/store"
+	"github.com/sys9712/lan-radar/internal/toolbox"
 	"github.com/sys9712/lan-radar/internal/wan"
 	"github.com/wailsapp/wails/v2/pkg/runtime"
 )
@@ -894,5 +895,138 @@ func (a *App) RunWANDNSLookup(domain, recordType, server string) wan.DNSResult {
 // RunWANEndpointProbe checks TCP handshake, HTTP status/TTFB/title, and TLS certificate metadata.
 func (a *App) RunWANEndpointProbe(target string, port int) wan.ProbeResult {
 	return wan.ProbeEndpoint(context.Background(), target, port)
+}
+
+// GetVLANs returns all user-configured VLAN profiles.
+func (a *App) GetVLANs() []model.VLANProfile {
+	if a.store == nil {
+		return []model.VLANProfile{}
+	}
+	list, err := a.store.LoadVLANs()
+	if err != nil {
+		return []model.VLANProfile{}
+	}
+	return list
+}
+
+// SaveVLAN validates and persists a VLAN profile.
+func (a *App) SaveVLAN(v model.VLANProfile) (model.VLANProfile, error) {
+	v.Name = strings.TrimSpace(v.Name)
+	v.CIDR = strings.TrimSpace(v.CIDR)
+	v.Gateway = strings.TrimSpace(v.Gateway)
+	v.Note = strings.TrimSpace(v.Note)
+	if v.Name == "" {
+		return v, fmt.Errorf("請輸入 VLAN 名稱")
+	}
+	info, err := toolbox.CalculateSubnet(v.CIDR)
+	if err != nil {
+		return v, err
+	}
+	v.CIDR = info.CIDR
+	if v.Gateway == "" {
+		v.Gateway = info.FirstUsable
+	}
+	if v.Color == "" {
+		v.Color = "#3b82f6"
+	}
+	if v.ID == "" {
+		v.ID = fmt.Sprintf("vlan-%d-%d", v.VLANID, time.Now().UnixMilli())
+	}
+	if a.store != nil {
+		if err := a.store.SaveVLAN(v); err != nil {
+			return v, err
+		}
+	}
+	a.emitEvent("vlans:updated", a.GetVLANs())
+	return v, nil
+}
+
+// DeleteVLAN deletes a VLAN profile by ID.
+func (a *App) DeleteVLAN(id string) error {
+	if a.store != nil {
+		if err := a.store.DeleteVLAN(id); err != nil {
+			return err
+		}
+	}
+	a.emitEvent("vlans:updated", a.GetVLANs())
+	return nil
+}
+
+// DetectLocalVLANs inspects local OS 802.1Q VLAN interfaces.
+func (a *App) DetectLocalVLANs() []toolbox.LocalVLANInterface {
+	return toolbox.DetectLocalVLANs()
+}
+
+// TestVLANReachability tests connectivity and isolation against all configured VLAN profiles.
+func (a *App) TestVLANReachability() []toolbox.VLANReachability {
+	return toolbox.TestVLANReachability(context.Background(), a.GetVLANs())
+}
+
+// GetLocalInterfacesDetail lists all local interfaces with IPv4/IPv6, MAC, MTU, and VLAN ID.
+func (a *App) GetLocalInterfacesDetail() []toolbox.InterfaceDetail {
+	return toolbox.GetLocalInterfacesDetail()
+}
+
+// GetRoutingTable returns the parsed OS IPv4 routing table.
+func (a *App) GetRoutingTable() ([]toolbox.RouteEntry, error) {
+	return toolbox.GetRoutingTable(context.Background())
+}
+
+// GetARPTableEntries returns the parsed OS ARP cache enriched with OUI vendors.
+func (a *App) GetARPTableEntries() []toolbox.ARPEntry {
+	return toolbox.GetARPTableEntries()
+}
+
+// GetLocalListeningPorts lists local listening TCP/UDP ports and processes.
+func (a *App) GetLocalListeningPorts() ([]toolbox.ListeningPort, error) {
+	return toolbox.GetLocalListeningPorts(context.Background())
+}
+
+// CalculateSubnet calculates CIDR network, broadcast, mask, wildcard, and host count.
+func (a *App) CalculateSubnet(cidr string) (toolbox.SubnetInfo, error) {
+	return toolbox.CalculateSubnet(cidr)
+}
+
+// SplitSubnet divides a CIDR block into smaller subnets of newPrefix.
+func (a *App) SplitSubnet(cidr string, newPrefix int) ([]toolbox.SubnetInfo, error) {
+	return toolbox.SplitSubnet(cidr, newPrefix)
+}
+
+// ProbePathMTU runs binary-search DF-bit ping to determine optimal Path MTU.
+func (a *App) ProbePathMTU(target string) toolbox.MTUResult {
+	return toolbox.ProbePathMTU(context.Background(), target)
+}
+
+// RunSpeedTest measures external download speed in Mbps.
+func (a *App) RunSpeedTest(sizeMB int) toolbox.SpeedTestResult {
+	return toolbox.RunDownloadSpeedTest(context.Background(), sizeMB)
+}
+
+// GenerateDiagnosticReport builds a complete Markdown troubleshooting report.
+func (a *App) GenerateDiagnosticReport() string {
+	return toolbox.GenerateDiagnosticReport(
+		context.Background(),
+		a.GetHosts(),
+		a.GetAlerts(),
+		a.GetVLANs(),
+		a.GetWANHeartbeat(),
+	)
+}
+
+// SaveDiagnosticReportToFile opens a native save dialog and writes the Markdown diagnostic report.
+func (a *App) SaveDiagnosticReportToFile() (string, error) {
+	md := a.GenerateDiagnosticReport()
+	defaultName := fmt.Sprintf("lan-radar-diagnostics-%s.md", time.Now().Format("20060102-150405"))
+	path, err := runtime.SaveFileDialog(a.ctx, runtime.SaveDialogOptions{
+		DefaultFilename: defaultName,
+		Title:           "匯出完整網路排障診斷報告",
+	})
+	if err != nil || path == "" {
+		return "", err
+	}
+	if err := os.WriteFile(path, []byte(md), 0o644); err != nil {
+		return "", err
+	}
+	return path, nil
 }
 

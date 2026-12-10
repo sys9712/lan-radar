@@ -1,4 +1,4 @@
-import { Bell, Globe, Grid, Monitor, Network, Settings } from 'lucide-react';
+import { Bell, Globe, Grid, Monitor, Network, Settings, Wrench } from 'lucide-react';
 import type { NavTab, WanHeartbeat } from '../types/lan';
 
 interface SidebarProps {
@@ -22,6 +22,7 @@ export function Sidebar({
     { id: 'ports', label: 'Port 與服務', icon: Network },
     { id: 'alerts', label: '變動與告警', icon: Bell, badge: unreadAlerts },
     { id: 'wan', label: '外網診斷', icon: Globe },
+    { id: 'toolbox', label: 'VLAN / 百寶箱', icon: Wrench },
     { id: 'settings', label: '設定與匯出', icon: Settings },
   ];
 
