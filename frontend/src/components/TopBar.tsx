@@ -8,6 +8,7 @@ import {
   Sun,
 } from 'lucide-react';
 import type { NetworkInterface, ScanConfig, ScanProgress } from '../types/lan';
+import { CustomSelect, type SelectOption } from './CustomSelect';
 
 interface TopBarProps {
   interfaces: NetworkInterface[];
@@ -22,6 +23,21 @@ interface TopBarProps {
   onStartScan: () => void;
   onStopScan: () => void;
 }
+
+const PORT_PRESET_OPTIONS: SelectOption<'top25' | 'top100' | 'custom'>[] = [
+  { value: 'top25', label: '常用 Port (Top 25)' },
+  { value: 'top100', label: '完整 Port (Top 100)' },
+  { value: 'custom', label: '自訂 Port 清單' },
+];
+
+const AUTO_INTERVAL_OPTIONS: SelectOption<number>[] = [
+  { value: 0, label: '手動掃描' },
+  { value: 1, label: '每 1 分鐘' },
+  { value: 5, label: '每 5 分鐘' },
+  { value: 15, label: '每 15 分鐘' },
+  { value: 30, label: '每 30 分鐘' },
+  { value: 60, label: '每 60 分鐘' },
+];
 
 export function TopBar({
   interfaces,
@@ -83,19 +99,14 @@ export function TopBar({
           ))}
         </datalist>
 
-        <select
-          className="control-select"
+        <CustomSelect
           value={config.portPreset}
-          onChange={(e) =>
-            onPortPresetChange(e.target.value as 'top25' | 'top100' | 'custom')
-          }
+          options={PORT_PRESET_OPTIONS}
+          onChange={onPortPresetChange}
           disabled={progress.scanning}
-          aria-label="Port 掃描預設"
-        >
-          <option value="top25">常用 Port (Top 25)</option>
-          <option value="top100">完整 Port (Top 100)</option>
-          <option value="custom">自訂 Port 清單</option>
-        </select>
+          ariaLabel="Port 掃描預設"
+          minWidth={150}
+        />
 
         {progress.scanning ? (
           <button
@@ -146,20 +157,14 @@ export function TopBar({
           }}
         >
           <Clock size={14} style={{ color: 'var(--text-muted)' }} />
-          <select
-            className="control-select"
+          <CustomSelect
             value={config.autoIntervalMin}
-            onChange={(e) => onAutoIntervalChange(Number(e.target.value))}
-            aria-label="定時自動掃描間隔"
+            options={AUTO_INTERVAL_OPTIONS}
+            onChange={onAutoIntervalChange}
+            ariaLabel="定時自動掃描間隔"
             title="定時自動掃描週期"
-          >
-            <option value={0}>手動掃描</option>
-            <option value={1}>每 1 分鐘</option>
-            <option value={5}>每 5 分鐘</option>
-            <option value={15}>每 15 分鐘</option>
-            <option value={30}>每 30 分鐘</option>
-            <option value={60}>每 60 分鐘</option>
-          </select>
+            minWidth={106}
+          />
           {countdown && !progress.scanning && (
             <span
               className="tabular-mono"

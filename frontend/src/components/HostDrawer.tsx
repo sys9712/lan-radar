@@ -4,8 +4,10 @@ import {
   Check,
   Copy,
   ExternalLink,
+  Pin,
   Power,
   RefreshCw,
+  Route,
   Save,
   ShieldAlert,
   ShieldCheck,
@@ -13,13 +15,14 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
-import type { DeviceType, Host, LivePingSample } from '../types/lan';
+import type { DeviceType, Host, LivePingSample, TracerouteHop } from '../types/lan';
 import {
   DEVICE_TYPE_META,
   DEVICE_TYPE_OPTIONS,
   getEffectiveDeviceType,
   getWebPortUrl,
 } from '../lib/deviceTypes';
+import { CustomSelect, type SelectOption } from './CustomSelect';
 import { Sparkline } from './Sparkline';
 
 interface HostDrawerProps {
@@ -33,14 +36,29 @@ interface HostDrawerProps {
     customName: string,
     note: string,
     customDeviceType: string,
-    trusted: boolean
+    trusted: boolean,
+    pinned: boolean
   ) => Promise<void>;
   onDeepScan: (hostId: string, preset: string, customPorts: string) => Promise<void>;
   onWakeOnLAN: (hostId: string) => Promise<void>;
   onOpenWebURL: (url: string) => Promise<void>;
   onToggleLivePing: (hostId: string) => Promise<void>;
+  onRunTraceroute: (hostId: string) => Promise<TracerouteHop[]>;
   onDelete: (hostId: string) => Promise<void>;
 }
+
+const DEEP_SCAN_OPTIONS: SelectOption<'top100' | 'custom'>[] = [
+  { value: 'top100', label: '深度 Top 100' },
+  { value: 'custom', label: '自訂區間' },
+];
+
+const DEVICE_TYPE_SELECT_OPTIONS: SelectOption<string>[] = [
+  { value: '', label: '跟隨自動推斷' },
+  ...DEVICE_TYPE_OPTIONS.map((t: DeviceType) => ({
+    value: t,
+    label: DEVICE_TYPE_META[t].label,
+  })),
+];
 
 export function HostDrawer({
   host,
@@ -53,16 +71,20 @@ export function HostDrawer({
   onWakeOnLAN,
   onOpenWebURL,
   onToggleLivePing,
+  onRunTraceroute,
   onDelete,
 }: HostDrawerProps) {
   const [customName, setCustomName] = useState(host.customName);
   const [note, setNote] = useState(host.note);
   const [customDeviceType, setCustomDeviceType] = useState<string>(host.customDeviceType || '');
   const [trusted, setTrusted] = useState<boolean>(host.trusted);
+  const [pinned, setPinned] = useState<boolean>(host.pinned);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const [savingMeta, setSavingMeta] = useState(false);
   const [deepScanning, setDeepScanning] = useState(false);
   const [waking, setWaking] = useState(false);
+  const [tracing, setTracing] = useState(false);
+  const [traceHops, setTraceHops] = useState<TracerouteHop[]>([]);
   const [scanPreset, setScanPreset] = useState<'top100' | 'custom'>('top100');
   const [customPortRange, setCustomPortRange] = useState(defaultCustomPorts);
 
@@ -71,7 +93,9 @@ export function HostDrawer({
     setNote(host.note);
     setCustomDeviceType(host.customDeviceType || '');
     setTrusted(host.trusted);
-  }, [host.id, host.customName, host.note, host.customDeviceType, host.trusted]);
+    setPinned(host.pinned);
+    setTraceHops([]);
+  }, [host.id, host.customName, host.note, host.customDeviceType, host.trusted, host.pinned]);
 
   const copyText = async (key: string, text: string) => {
     try {
@@ -86,7 +110,7 @@ export function HostDrawer({
   const handleSaveMeta = async () => {
     setSavingMeta(true);
     try {
-      await onSaveMeta(host.id, customName, note, customDeviceType, trusted);
+      await onSaveMeta(host.id, customName, note, customDeviceType, trusted, pinned);
     } finally {
       setSavingMeta(false);
     }
@@ -95,7 +119,13 @@ export function HostDrawer({
   const handleToggleTrustQuick = async () => {
     const next = !trusted;
     setTrusted(next);
-    await onSaveMeta(host.id, customName, note, customDeviceType, next);
+    await onSaveMeta(host.id, customName, note, customDeviceType, next, pinned);
+  };
+
+  const handleTogglePinQuick = async () => {
+    const next = !pinned;
+    setPinned(next);
+    await onSaveMeta(host.id, customName, note, customDeviceType, trusted, next);
   };
 
   const handleDeepScan = async () => {
@@ -116,15 +146,23 @@ export function HostDrawer({
     }
   };
 
+  const handleTraceroute = async () => {
+    setTracing(true);
+    try {
+      const hops = await onRunTraceroute(host.id);
+      setTraceHops(hops);
+    } finally {
+      setTracing(false);
+    }
+  };
+
   const effType = getEffectiveDeviceType(host);
   const TypeIcon = DEVICE_TYPE_META[effType].icon;
 
-  // Quick command helpers based on open ports
   const portNums = new Set(host.ports.map((p) => p.port));
   const firstWebPort = host.ports.find((p) => getWebPortUrl(host.ip, p.port) !== null);
   const firstWebUrl = firstWebPort ? getWebPortUrl(host.ip, firstWebPort.port) : null;
 
-  // Live ping stats
   const pingSent = livePingSamples.length;
   const pingRecv = livePingSamples.filter((s) => s.alive).length;
   const pingLoss = pingSent > 0 ? ((pingSent - pingRecv) / pingSent) * 100 : 0;
@@ -132,6 +170,13 @@ export function HostDrawer({
     pingRecv > 0
       ? livePingSamples.filter((s) => s.alive).reduce((acc, s) => acc + s.rttMs, 0) / pingRecv
       : 0;
+
+  const uptimePct =
+    host.checksTotal > 0
+      ? Math.round((host.checksOnline / host.checksTotal) * 100)
+      : host.online
+        ? 100
+        : 0;
 
   return (
     <aside className="host-drawer" aria-label="主機詳情">
@@ -160,10 +205,11 @@ export function HostDrawer({
             style={{
               display: 'flex',
               alignItems: 'center',
-              gap: '8px',
+              flexWrap: 'wrap',
+              gap: '6px',
               fontSize: '12px',
               color: 'var(--text-secondary)',
-              marginTop: '4px',
+              marginTop: '5px',
             }}
           >
             <span className="device-type-chip">
@@ -178,6 +224,28 @@ export function HostDrawer({
             >
               {trusted ? <ShieldCheck size={12} /> : <ShieldAlert size={12} />}
               {trusted ? '已信任' : '陌生設備'}
+            </button>
+            <button
+              type="button"
+              className={`trust-badge ${pinned ? 'trusted' : ''}`}
+              style={
+                pinned
+                  ? {
+                      background: 'var(--accent-primary-bg)',
+                      borderColor: 'var(--accent-primary)',
+                      color: 'var(--accent-primary)',
+                    }
+                  : {
+                      background: 'var(--bg-subtle)',
+                      borderColor: 'var(--border-default)',
+                      color: 'var(--text-secondary)',
+                    }
+              }
+              onClick={handleTogglePinQuick}
+              title="釘選為重要核心設備（置頂 + 專屬上下線告警）"
+            >
+              <Pin size={11} fill={pinned ? 'currentColor' : 'none'} />
+              {pinned ? '已釘選' : '釘選'}
             </button>
           </div>
         </div>
@@ -196,7 +264,7 @@ export function HostDrawer({
       <div className="drawer-body">
         {/* Quick Admin Actions */}
         <div className="drawer-section">
-          <div className="drawer-section-title">快捷操作與連線指令</div>
+          <div className="drawer-section-title">快捷操作與連線診斷</div>
           <div className="quick-actions-row">
             {firstWebUrl && (
               <button
@@ -230,6 +298,16 @@ export function HostDrawer({
               <Activity size={12} />
               {livePingActive ? '停止 Ping' : '連續 Ping'}
             </button>
+            <button
+              type="button"
+              className="btn btn-sm"
+              onClick={handleTraceroute}
+              disabled={tracing}
+              title="追蹤到達此主機的路由跳點 (Traceroute)"
+            >
+              <Route size={12} />
+              {tracing ? '追蹤中...' : 'Traceroute'}
+            </button>
             {portNums.has(22) && (
               <button
                 type="button"
@@ -262,6 +340,26 @@ export function HostDrawer({
             )}
           </div>
         </div>
+
+        {/* Traceroute Hops Panel */}
+        {traceHops.length > 0 && (
+          <div className="drawer-section">
+            <div className="drawer-section-title">
+              <span>路由追蹤結果 ({traceHops.length} 跳)</span>
+            </div>
+            <div className="traceroute-list">
+              {traceHops.map((hop) => (
+                <div key={hop.hop} className="traceroute-row tabular-mono">
+                  <span style={{ color: 'var(--text-muted)' }}>#{hop.hop}</span>
+                  <span>{hop.timeout ? '* (逾時未回應)' : hop.ip}</span>
+                  <span style={{ textAlign: 'right', color: 'var(--text-secondary)' }}>
+                    {hop.timeout ? '—' : `${hop.rttMs.toFixed(1)} ms`}
+                  </span>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
 
         {/* Live Continuous Ping Panel */}
         {(livePingActive || livePingSamples.length > 0) && (
@@ -322,6 +420,10 @@ export function HostDrawer({
             <span className="info-value">{host.vendor || '未知廠商'}</span>
             <span className="info-label">主機名稱</span>
             <span className="info-value">{host.hostname || '—'}</span>
+            <span className="info-label">歷史可用率</span>
+            <span className="info-value tabular-mono">
+              {uptimePct}%（{host.checksOnline || (host.online ? 1 : 0)} / {host.checksTotal || 1} 次在線）
+            </span>
             {host.discoveryInfo && (
               <>
                 <span className="info-label">協定探索</span>
@@ -387,16 +489,15 @@ export function HostDrawer({
           </div>
 
           <div style={{ display: 'flex', gap: '6px', alignItems: 'center' }}>
-            <select
-              className="control-select"
-              style={{ height: '28px', fontSize: '12px' }}
+            <CustomSelect
               value={scanPreset}
-              onChange={(e) => setScanPreset(e.target.value as 'top100' | 'custom')}
+              options={DEEP_SCAN_OPTIONS}
+              onChange={setScanPreset}
               disabled={deepScanning}
-            >
-              <option value="top100">深度 Top 100</option>
-              <option value="custom">自訂區間</option>
-            </select>
+              ariaLabel="深度掃描預設"
+              compact
+              minWidth={112}
+            />
             {scanPreset === 'custom' && (
               <input
                 type="text"
@@ -514,22 +615,15 @@ export function HostDrawer({
           </div>
 
           <div className="field-row">
-            <label className="field-label" htmlFor="host-device-type">
+            <span className="field-label">
               設備種類（自動推斷：{DEVICE_TYPE_META[host.deviceType || 'unknown'].label}）
-            </label>
-            <select
-              id="host-device-type"
-              className="control-select"
+            </span>
+            <CustomSelect
               value={customDeviceType}
-              onChange={(e) => setCustomDeviceType(e.target.value)}
-            >
-              <option value="">跟隨自動推斷</option>
-              {DEVICE_TYPE_OPTIONS.map((t: DeviceType) => (
-                <option key={t} value={t}>
-                  {DEVICE_TYPE_META[t].label}
-                </option>
-              ))}
-            </select>
+              options={DEVICE_TYPE_SELECT_OPTIONS}
+              onChange={setCustomDeviceType}
+              ariaLabel="手動設定設備種類"
+            />
           </div>
 
           <div className="field-row">

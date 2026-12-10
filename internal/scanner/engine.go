@@ -16,6 +16,9 @@ import (
 // ProgressFunc receives live scan progress updates.
 type ProgressFunc func(progress model.ScanProgress)
 
+// HostFoundFunc receives each host immediately as it is discovered during Phase 1.
+type HostFoundFunc func(host model.Host)
+
 // Engine orchestrates two-stage asynchronous LAN discovery and port scanning.
 type Engine struct{}
 
@@ -26,7 +29,7 @@ func NewEngine() *Engine {
 
 // ScanSubnet executes Phase 1 (host discovery + latency + ARP/MAC + hostname)
 // followed by Phase 2 (concurrent port scan + banner grabbing on discovered online hosts).
-func (e *Engine) ScanSubnet(ctx context.Context, cfg model.ScanConfig, onProgress ProgressFunc) ([]model.Host, error) {
+func (e *Engine) ScanSubnet(ctx context.Context, cfg model.ScanConfig, onProgress ProgressFunc, onHostFound HostFoundFunc) ([]model.Host, error) {
 	ips, err := network.ParseTargetIPs(cfg.CIDR)
 	if err != nil {
 		return nil, err
@@ -127,18 +130,32 @@ func (e *Engine) ScanSubnet(ctx context.Context, cfg model.ScanConfig, onProgres
 					hostname := ResolveHostname(ctx, ip)
 					now := model.NowUnixMs()
 
+					found := model.Host{
+						ID:         "ip:" + ip,
+						IP:         ip,
+						Hostname:   hostname,
+						DeviceType: model.DeviceUnknown,
+						Online:     true,
+						RTTMs:      pr.AvgMs,
+						MinRTTMs:   pr.MinMs,
+						MaxRTTMs:   pr.MaxMs,
+						LossPct:    pr.LossPct,
+						Ports:      []model.PortInfo{},
+						LastSeen:   now,
+					}
+					if mac := localMACByIP[ip]; mac != "" {
+						found.MAC = mac
+						found.ID = mac
+						found.Vendor = oui.Lookup(mac)
+					}
+
 					mu.Lock()
-					discovered = append(discovered, model.Host{
-						IP:       ip,
-						Hostname: hostname,
-						Online:   true,
-						RTTMs:    pr.AvgMs,
-						MinRTTMs: pr.MinMs,
-						MaxRTTMs: pr.MaxMs,
-						LossPct:  pr.LossPct,
-						LastSeen: now,
-					})
+					discovered = append(discovered, found)
 					mu.Unlock()
+
+					if onHostFound != nil {
+						onHostFound(found)
+					}
 				}
 
 				done := int(atomic.AddInt64(&doneCount, 1))

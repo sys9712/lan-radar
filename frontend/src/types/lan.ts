@@ -47,6 +47,13 @@ export interface LivePingSample {
   timestamp: number;
 }
 
+export interface TracerouteHop {
+  hop: number;
+  ip: string;
+  rttMs: number;
+  timeout: boolean;
+}
+
 export interface Host {
   id: string;
   ip: string;
@@ -56,6 +63,9 @@ export interface Host {
   deviceType: DeviceType;
   customDeviceType: DeviceType | '';
   trusted: boolean;
+  pinned: boolean;
+  checksTotal: number;
+  checksOnline: number;
   discoveryInfo: string;
   customName: string;
   note: string;
@@ -102,8 +112,10 @@ export interface ScanConfig {
   enableOsNotify: boolean;
   notifyNewDevice: boolean;
   notifyOffline: boolean;
+  offlinePinnedOnly: boolean;
   notifyPortChange: boolean;
   notifyIpChange: boolean;
+  webhookUrl: string;
 }
 
 export interface ScanProgress {

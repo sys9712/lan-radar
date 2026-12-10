@@ -33,7 +33,7 @@ func TestStorePersistenceAndExport(t *testing.T) {
 	if err := st.SaveHosts(hosts); err != nil {
 		t.Fatalf("SaveHosts failed: %v", err)
 	}
-	if err := st.UpdateHostMeta("00:11:32:AA:BB:CC", "Main NAS", "Backup Server", "nas", true); err != nil {
+	if err := st.UpdateHostMeta("00:11:32:AA:BB:CC", "Main NAS", "Backup Server", "nas", true, true); err != nil {
 		t.Fatalf("UpdateHostMeta failed: %v", err)
 	}
 
@@ -41,7 +41,7 @@ func TestStorePersistenceAndExport(t *testing.T) {
 	if err != nil || len(loaded) != 1 {
 		t.Fatalf("LoadHosts failed: %v %+v", err, loaded)
 	}
-	if loaded[0].CustomName != "Main NAS" || loaded[0].Note != "Backup Server" || !loaded[0].Trusted || loaded[0].CustomDeviceType != model.DeviceNAS {
+	if loaded[0].CustomName != "Main NAS" || loaded[0].Note != "Backup Server" || !loaded[0].Trusted || !loaded[0].Pinned || loaded[0].CustomDeviceType != model.DeviceNAS {
 		t.Fatalf("metadata not persisted: %+v", loaded[0])
 	}
 

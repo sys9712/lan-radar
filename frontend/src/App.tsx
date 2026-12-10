@@ -10,6 +10,7 @@ import type {
   NetworkInterface,
   ScanConfig,
   ScanProgress,
+  TracerouteHop,
 } from './types/lan';
 import { TopBar } from './components/TopBar';
 import { Sidebar } from './components/Sidebar';
@@ -37,8 +38,10 @@ const DEFAULT_CONFIG: ScanConfig = {
   enableOsNotify: true,
   notifyNewDevice: true,
   notifyOffline: true,
+  offlinePinnedOnly: false,
   notifyPortChange: true,
   notifyIpChange: true,
+  webhookUrl: '',
 };
 
 const DEFAULT_SUMMARY: DashboardSummary = {
@@ -76,6 +79,7 @@ export function App() {
   const [searchQuery, setSearchQuery] = useState('');
   const [deviceFilter, setDeviceFilter] = useState<DeviceFilter>('all');
   const [typeFilter, setTypeFilter] = useState<'all' | DeviceType>('all');
+  const [subnetOnly, setSubnetOnly] = useState(false);
   const [livePingHostId, setLivePingHostId] = useState<string | null>(null);
   const [livePingSamples, setLivePingSamples] = useState<LivePingSample[]>([]);
   const [toasts, setToasts] = useState<ToastMsg[]>([]);
@@ -127,6 +131,30 @@ export function App() {
     })();
 
     const offProgress = api.onScanProgress((p) => setProgress(p));
+    const offHostFound = api.onHostFound((found) => {
+      setHosts((prev) => {
+        const idx = prev.findIndex((h) => h.ip === found.ip || h.id === found.id);
+        if (idx >= 0) {
+          const next = [...prev];
+          next[idx] = {
+            ...next[idx],
+            online: true,
+            rttMs: found.rttMs,
+            hostname: next[idx].hostname || found.hostname,
+            lastSeen: found.lastSeen,
+          };
+          return next;
+        }
+        return [
+          ...prev,
+          {
+            ...found,
+            latencyHistory: found.latencyHistory ?? [],
+            ports: found.ports ?? [],
+          },
+        ];
+      });
+    });
     const offHosts = api.onHostsUpdated((list) => setHosts(list));
     const offSummary = api.onSummaryUpdated((sum) => setSummary(sum));
     const offAlerts = api.onNewAlerts((newEvents) => {
@@ -147,6 +175,7 @@ export function App() {
     return () => {
       active = false;
       offProgress();
+      offHostFound();
       offHosts();
       offSummary();
       offAlerts();
@@ -227,6 +256,15 @@ export function App() {
     }
   };
 
+  const handleTestWebhook = async (url: string) => {
+    try {
+      await api.testWebhook(url);
+      pushToast('Webhook 測試成功', '已成功送出測試通知至您的端點');
+    } catch (err) {
+      pushToast('Webhook 測試失敗', String(err));
+    }
+  };
+
   const handleAutoIntervalChange = async (minutes: number) => {
     const next = { ...config, autoIntervalMin: minutes };
     setConfig(next);
@@ -245,13 +283,22 @@ export function App() {
     customName: string,
     note: string,
     customDeviceType: string,
-    trusted: boolean
+    trusted: boolean,
+    pinned: boolean
   ) => {
     try {
-      await api.updateHostMeta(hostId, customName, note, customDeviceType, trusted);
+      await api.updateHostMeta(hostId, customName, note, customDeviceType, trusted, pinned);
       pushToast('已儲存裝置設定', customName || '裝置資訊已更新');
     } catch (err) {
       pushToast('儲存失敗', String(err));
+    }
+  };
+
+  const handleTogglePin = async (hostId: string) => {
+    try {
+      await api.toggleHostPin(hostId);
+    } catch (err) {
+      pushToast('釘選失敗', String(err));
     }
   };
 
@@ -261,6 +308,28 @@ export function App() {
       pushToast('已信任全部裝置', '所有目前已知裝置皆已加入可信任白名單');
     } catch (err) {
       pushToast('操作失敗', String(err));
+    }
+  };
+
+  const handleClearOffline = async () => {
+    try {
+      const count = await api.clearOfflineHosts();
+      pushToast('已清理離線裝置', `共移除 ${count} 筆未釘選的離線舊裝置紀錄`);
+    } catch (err) {
+      pushToast('清理失敗', String(err));
+    }
+  };
+
+  const handleRunTraceroute = async (hostId: string): Promise<TracerouteHop[]> => {
+    try {
+      const hops = await api.runTraceroute(hostId);
+      if (hops.length === 0) {
+        pushToast('Traceroute 完成', '未取得路由跳點回應');
+      }
+      return hops;
+    } catch (err) {
+      pushToast('Traceroute 失敗', String(err));
+      return [];
     }
   };
 
@@ -380,6 +449,7 @@ export function App() {
         onWakeOnLAN={handleWakeOnLAN}
         onOpenWebURL={handleOpenWebURL}
         onToggleLivePing={handleToggleLivePing}
+        onRunTraceroute={handleRunTraceroute}
         onDelete={handleDeleteHost}
       />
     ) : null;
@@ -418,20 +488,25 @@ export function App() {
               <div className="split-view">
                 <DeviceTable
                   hosts={hosts}
+                  cidr={config.cidr}
                   selectedHostId={selectedHostId}
                   searchQuery={searchQuery}
                   filter={deviceFilter}
                   typeFilter={typeFilter}
+                  subnetOnly={subnetOnly}
                   scanning={progress.scanning}
                   searchInputRef={searchInputRef}
                   onSearchChange={setSearchQuery}
                   onFilterChange={setDeviceFilter}
                   onTypeFilterChange={setTypeFilter}
+                  onToggleSubnetOnly={() => setSubnetOnly((v) => !v)}
                   onSelectHost={(id) =>
                     setSelectedHostId((prev) => (prev === id ? null : id))
                   }
+                  onTogglePin={handleTogglePin}
                   onStartScan={handleStartScan}
                   onTrustAll={handleTrustAll}
+                  onClearOffline={handleClearOffline}
                 />
                 {renderDrawer()}
               </div>
@@ -470,6 +545,7 @@ export function App() {
             <SettingsView
               config={config}
               onSaveConfig={handleSaveConfig}
+              onTestWebhook={handleTestWebhook}
               onExport={handleExport}
             />
           )}

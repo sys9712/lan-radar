@@ -113,6 +113,9 @@ export namespace model {
 	    deviceType: string;
 	    customDeviceType: string;
 	    trusted: boolean;
+	    pinned: boolean;
+	    checksTotal: number;
+	    checksOnline: number;
 	    discoveryInfo: string;
 	    customName: string;
 	    note: string;
@@ -140,6 +143,9 @@ export namespace model {
 	        this.deviceType = source["deviceType"];
 	        this.customDeviceType = source["customDeviceType"];
 	        this.trusted = source["trusted"];
+	        this.pinned = source["pinned"];
+	        this.checksTotal = source["checksTotal"];
+	        this.checksOnline = source["checksOnline"];
 	        this.discoveryInfo = source["discoveryInfo"];
 	        this.customName = source["customName"];
 	        this.note = source["note"];
@@ -206,8 +212,10 @@ export namespace model {
 	    enableOsNotify: boolean;
 	    notifyNewDevice: boolean;
 	    notifyOffline: boolean;
+	    offlinePinnedOnly: boolean;
 	    notifyPortChange: boolean;
 	    notifyIpChange: boolean;
+	    webhookUrl: string;
 	
 	    static createFrom(source: any = {}) {
 	        return new ScanConfig(source);
@@ -224,8 +232,28 @@ export namespace model {
 	        this.enableOsNotify = source["enableOsNotify"];
 	        this.notifyNewDevice = source["notifyNewDevice"];
 	        this.notifyOffline = source["notifyOffline"];
+	        this.offlinePinnedOnly = source["offlinePinnedOnly"];
 	        this.notifyPortChange = source["notifyPortChange"];
 	        this.notifyIpChange = source["notifyIpChange"];
+	        this.webhookUrl = source["webhookUrl"];
+	    }
+	}
+	export class TracerouteHop {
+	    hop: number;
+	    ip: string;
+	    rttMs: number;
+	    timeout: boolean;
+	
+	    static createFrom(source: any = {}) {
+	        return new TracerouteHop(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.hop = source["hop"];
+	        this.ip = source["ip"];
+	        this.rttMs = source["rttMs"];
+	        this.timeout = source["timeout"];
 	    }
 	}
 

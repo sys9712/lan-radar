@@ -112,12 +112,15 @@ CREATE TABLE IF NOT EXISTS settings (
 		return err
 	}
 
-	// Backward-compatible migrations for v1 databases.
+	// Backward-compatible migrations for v1/v2 databases.
 	alterStatements := []string{
 		`ALTER TABLE hosts ADD COLUMN device_type TEXT NOT NULL DEFAULT 'unknown'`,
 		`ALTER TABLE hosts ADD COLUMN custom_device_type TEXT NOT NULL DEFAULT ''`,
 		`ALTER TABLE hosts ADD COLUMN trusted INTEGER NOT NULL DEFAULT 0`,
 		`ALTER TABLE hosts ADD COLUMN discovery_info TEXT NOT NULL DEFAULT ''`,
+		`ALTER TABLE hosts ADD COLUMN pinned INTEGER NOT NULL DEFAULT 0`,
+		`ALTER TABLE hosts ADD COLUMN checks_total INTEGER NOT NULL DEFAULT 0`,
+		`ALTER TABLE hosts ADD COLUMN checks_online INTEGER NOT NULL DEFAULT 0`,
 	}
 	for _, stmt := range alterStatements {
 		_, _ = s.db.Exec(stmt)
@@ -131,7 +134,8 @@ func (s *Store) LoadHosts() ([]model.Host, error) {
 	defer s.mu.Unlock()
 
 	rows, err := s.db.Query(`
-		SELECT id, ip, mac, hostname, vendor, device_type, custom_device_type, trusted, discovery_info,
+		SELECT id, ip, mac, hostname, vendor, device_type, custom_device_type, trusted,
+		       pinned, checks_total, checks_online, discovery_info,
 		       custom_name, note, online,
 		       rtt_ms, min_rtt_ms, max_rtt_ms, loss_pct,
 		       latency_json, ports_json, first_seen, last_seen
@@ -149,12 +153,14 @@ func (s *Store) LoadHosts() ([]model.Host, error) {
 			devType     string
 			customDev   string
 			trustedInt  int
+			pinnedInt   int
 			onlineInt   int
 			latencyJSON string
 			portsJSON   string
 		)
 		if err := rows.Scan(
-			&h.ID, &h.IP, &h.MAC, &h.Hostname, &h.Vendor, &devType, &customDev, &trustedInt, &h.DiscoveryInfo,
+			&h.ID, &h.IP, &h.MAC, &h.Hostname, &h.Vendor, &devType, &customDev, &trustedInt,
+			&pinnedInt, &h.ChecksTotal, &h.ChecksOnline, &h.DiscoveryInfo,
 			&h.CustomName, &h.Note, &onlineInt,
 			&h.RTTMs, &h.MinRTTMs, &h.MaxRTTMs, &h.LossPct,
 			&latencyJSON, &portsJSON, &h.FirstSeen, &h.LastSeen,
@@ -164,6 +170,7 @@ func (s *Store) LoadHosts() ([]model.Host, error) {
 		h.DeviceType = model.DeviceType(devType)
 		h.CustomDeviceType = model.DeviceType(customDev)
 		h.Trusted = trustedInt == 1
+		h.Pinned = pinnedInt == 1
 		h.Online = onlineInt == 1
 		_ = json.Unmarshal([]byte(latencyJSON), &h.LatencyHistory)
 		_ = json.Unmarshal([]byte(portsJSON), &h.Ports)
@@ -191,11 +198,12 @@ func (s *Store) SaveHosts(hosts []model.Host) error {
 
 	stmt, err := tx.Prepare(`
 		INSERT INTO hosts (
-			id, ip, mac, hostname, vendor, device_type, custom_device_type, trusted, discovery_info,
+			id, ip, mac, hostname, vendor, device_type, custom_device_type, trusted,
+			pinned, checks_total, checks_online, discovery_info,
 			custom_name, note, online,
 			rtt_ms, min_rtt_ms, max_rtt_ms, loss_pct,
 			latency_json, ports_json, first_seen, last_seen
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(id) DO UPDATE SET
 			ip = excluded.ip,
 			mac = excluded.mac,
@@ -204,6 +212,9 @@ func (s *Store) SaveHosts(hosts []model.Host) error {
 			device_type = excluded.device_type,
 			custom_device_type = excluded.custom_device_type,
 			trusted = excluded.trusted,
+			pinned = excluded.pinned,
+			checks_total = excluded.checks_total,
+			checks_online = excluded.checks_online,
 			discovery_info = excluded.discovery_info,
 			custom_name = excluded.custom_name,
 			note = excluded.note,
@@ -233,12 +244,17 @@ func (s *Store) SaveHosts(hosts []model.Host) error {
 		if h.Trusted {
 			trustedInt = 1
 		}
+		pinnedInt := 0
+		if h.Pinned {
+			pinnedInt = 1
+		}
 		devType := string(h.DeviceType)
 		if devType == "" {
 			devType = string(model.DeviceUnknown)
 		}
 		if _, err := stmt.Exec(
-			h.ID, h.IP, h.MAC, h.Hostname, h.Vendor, devType, string(h.CustomDeviceType), trustedInt, h.DiscoveryInfo,
+			h.ID, h.IP, h.MAC, h.Hostname, h.Vendor, devType, string(h.CustomDeviceType), trustedInt,
+			pinnedInt, h.ChecksTotal, h.ChecksOnline, h.DiscoveryInfo,
 			h.CustomName, h.Note, onlineInt,
 			h.RTTMs, h.MinRTTMs, h.MaxRTTMs, h.LossPct,
 			string(latBytes), string(portBytes), h.FirstSeen, h.LastSeen,
@@ -249,8 +265,8 @@ func (s *Store) SaveHosts(hosts []model.Host) error {
 	return tx.Commit()
 }
 
-// UpdateHostMeta updates user-editable metadata (alias, note, custom device type, trusted status).
-func (s *Store) UpdateHostMeta(hostID, customName, note, customDeviceType string, trusted bool) error {
+// UpdateHostMeta updates user-editable metadata (alias, note, custom device type, trusted, pinned).
+func (s *Store) UpdateHostMeta(hostID, customName, note, customDeviceType string, trusted, pinned bool) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
@@ -258,12 +274,17 @@ func (s *Store) UpdateHostMeta(hostID, customName, note, customDeviceType string
 	if trusted {
 		trustedInt = 1
 	}
+	pinnedInt := 0
+	if pinned {
+		pinnedInt = 1
+	}
 	_, err := s.db.Exec(
-		`UPDATE hosts SET custom_name = ?, note = ?, custom_device_type = ?, trusted = ? WHERE id = ?`,
+		`UPDATE hosts SET custom_name = ?, note = ?, custom_device_type = ?, trusted = ?, pinned = ? WHERE id = ?`,
 		strings.TrimSpace(customName),
 		strings.TrimSpace(note),
 		strings.TrimSpace(customDeviceType),
 		trustedInt,
+		pinnedInt,
 		hostID,
 	)
 	return err
@@ -275,6 +296,18 @@ func (s *Store) TrustAllHosts() error {
 	defer s.mu.Unlock()
 	_, err := s.db.Exec(`UPDATE hosts SET trusted = 1`)
 	return err
+}
+
+// ClearOfflineHosts removes all offline hosts that are not pinned.
+func (s *Store) ClearOfflineHosts() (int, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	res, err := s.db.Exec(`DELETE FROM hosts WHERE online = 0 AND pinned = 0`)
+	if err != nil {
+		return 0, err
+	}
+	n, _ := res.RowsAffected()
+	return int(n), nil
 }
 
 // DeleteHost removes a host record from SQLite.

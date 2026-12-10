@@ -59,6 +59,14 @@ type LivePingSample struct {
 	Timestamp int64   `json:"timestamp"`
 }
 
+// TracerouteHop represents one hop along the network path to a host.
+type TracerouteHop struct {
+	Hop     int     `json:"hop"`
+	IP      string  `json:"ip"`
+	RTTMs   float64 `json:"rttMs"`
+	Timeout bool    `json:"timeout"`
+}
+
 // Host represents a tracked LAN device keyed primarily by MAC address (fallback to IP).
 type Host struct {
 	ID               string          `json:"id"`
@@ -69,6 +77,9 @@ type Host struct {
 	DeviceType       DeviceType      `json:"deviceType"`
 	CustomDeviceType DeviceType      `json:"customDeviceType"`
 	Trusted          bool            `json:"trusted"`
+	Pinned           bool            `json:"pinned"`
+	ChecksTotal      int             `json:"checksTotal"`
+	ChecksOnline     int             `json:"checksOnline"`
 	DiscoveryInfo    string          `json:"discoveryInfo"`
 	CustomName       string          `json:"customName"`
 	Note             string          `json:"note"`
@@ -123,33 +134,37 @@ type AlertEvent struct {
 
 // ScanConfig holds user-configurable scan and alerting settings.
 type ScanConfig struct {
-	CIDR             string `json:"cidr"`
-	PortPreset       string `json:"portPreset"` // "top25" | "top100" | "custom"
-	CustomPorts      string `json:"customPorts"`
-	Concurrency      int    `json:"concurrency"`
-	TimeoutMs        int    `json:"timeoutMs"`
-	AutoIntervalMin  int    `json:"autoIntervalMin"` // 0 = disabled
-	EnableOSNotify   bool   `json:"enableOsNotify"`
-	NotifyNewDevice  bool   `json:"notifyNewDevice"`
-	NotifyOffline    bool   `json:"notifyOffline"`
-	NotifyPortChange bool   `json:"notifyPortChange"`
-	NotifyIPChange   bool   `json:"notifyIpChange"`
+	CIDR              string `json:"cidr"`
+	PortPreset        string `json:"portPreset"` // "top25" | "top100" | "custom"
+	CustomPorts       string `json:"customPorts"`
+	Concurrency       int    `json:"concurrency"`
+	TimeoutMs         int    `json:"timeoutMs"`
+	AutoIntervalMin   int    `json:"autoIntervalMin"` // 0 = disabled
+	EnableOSNotify    bool   `json:"enableOsNotify"`
+	NotifyNewDevice   bool   `json:"notifyNewDevice"`
+	NotifyOffline     bool   `json:"notifyOffline"`
+	OfflinePinnedOnly bool   `json:"offlinePinnedOnly"`
+	NotifyPortChange  bool   `json:"notifyPortChange"`
+	NotifyIPChange    bool   `json:"notifyIpChange"`
+	WebhookURL        string `json:"webhookUrl"`
 }
 
 // DefaultScanConfig returns sensible defaults for a /24 LAN.
 func DefaultScanConfig() ScanConfig {
 	return ScanConfig{
-		CIDR:             "",
-		PortPreset:       "top25",
-		CustomPorts:      "22,80,443,445,3389,8080",
-		Concurrency:      64,
-		TimeoutMs:        800,
-		AutoIntervalMin:  0,
-		EnableOSNotify:   true,
-		NotifyNewDevice:  true,
-		NotifyOffline:    true,
-		NotifyPortChange: true,
-		NotifyIPChange:   true,
+		CIDR:              "",
+		PortPreset:        "top25",
+		CustomPorts:       "22,80,443,445,3389,8080",
+		Concurrency:       64,
+		TimeoutMs:         800,
+		AutoIntervalMin:   0,
+		EnableOSNotify:    true,
+		NotifyNewDevice:   true,
+		NotifyOffline:     true,
+		OfflinePinnedOnly: false,
+		NotifyPortChange:  true,
+		NotifyIPChange:    true,
+		WebhookURL:        "",
 	}
 }
 

@@ -129,6 +129,9 @@ func (a *App) sortedHostsLocked() []model.Host {
 		list = append(list, h)
 	}
 	sort.Slice(list, func(i, j int) bool {
+		if list[i].Pinned != list[j].Pinned {
+			return list[i].Pinned
+		}
 		if list[i].Online != list[j].Online {
 			return list[i].Online
 		}
@@ -282,9 +285,16 @@ func (a *App) StartScan(cidr, portPreset, customPorts string) error {
 			a.mu.Unlock()
 		}()
 
-		scanned, err := a.engine.ScanSubnet(scanCtx, cfg, func(p model.ScanProgress) {
-			a.emitEvent("scan:progress", p)
-		})
+		scanned, err := a.engine.ScanSubnet(
+			scanCtx,
+			cfg,
+			func(p model.ScanProgress) {
+				a.emitEvent("scan:progress", p)
+			},
+			func(found model.Host) {
+				a.emitEvent("scan:host_found", found)
+			},
+		)
 		if err != nil {
 			a.emitEvent("scan:progress", model.ScanProgress{
 				Scanning: false,
@@ -327,6 +337,24 @@ func (a *App) StartScan(cidr, portPreset, customPorts string) error {
 						alerts[0].Message,
 					)
 				}
+			}
+			if strings.TrimSpace(cfg.WebhookURL) != "" {
+				go func(url string, evs []model.AlertEvent) {
+					if len(evs) == 1 {
+						_ = monitor.SendWebhook(url, evs[0].Title, evs[0].Message, evs[0].Details)
+					} else {
+						lines := make([]string, 0, len(evs))
+						for _, e := range evs {
+							lines = append(lines, "• "+e.Message)
+						}
+						_ = monitor.SendWebhook(
+							url,
+							fmt.Sprintf("偵測到 %d 項內網異動", len(evs)),
+							strings.Join(lines, "\n"),
+							"",
+						)
+					}
+				}(cfg.WebhookURL, alerts)
 			}
 		}
 	}()
@@ -397,8 +425,8 @@ func (a *App) DeepScanHost(hostID, preset, customPorts string) (model.Host, erro
 	return cur, nil
 }
 
-// UpdateHostMeta saves custom alias, note, custom device type, and trusted status for a host.
-func (a *App) UpdateHostMeta(hostID, customName, note, customDeviceType string, trusted bool) (model.Host, error) {
+// UpdateHostMeta saves custom alias, note, custom device type, trusted, and pinned status for a host.
+func (a *App) UpdateHostMeta(hostID, customName, note, customDeviceType string, trusted, pinned bool) (model.Host, error) {
 	a.mu.Lock()
 	h, ok := a.hosts[hostID]
 	if !ok {
@@ -409,18 +437,83 @@ func (a *App) UpdateHostMeta(hostID, customName, note, customDeviceType string, 
 	h.Note = strings.TrimSpace(note)
 	h.CustomDeviceType = model.DeviceType(strings.TrimSpace(customDeviceType))
 	h.Trusted = trusted
+	h.Pinned = pinned
 	a.hosts[hostID] = h
 	allHosts := a.sortedHostsLocked()
 	a.mu.Unlock()
 
 	if a.store != nil {
-		if err := a.store.UpdateHostMeta(hostID, h.CustomName, h.Note, string(h.CustomDeviceType), h.Trusted); err != nil {
+		if err := a.store.UpdateHostMeta(hostID, h.CustomName, h.Note, string(h.CustomDeviceType), h.Trusted, h.Pinned); err != nil {
 			return h, err
 		}
 	}
 	a.emitEvent("hosts:updated", allHosts)
 	a.emitEvent("summary:updated", a.GetSummary())
 	return h, nil
+}
+
+// ToggleHostPin toggles a host's pinned watchlist status.
+func (a *App) ToggleHostPin(hostID string) (model.Host, error) {
+	a.mu.Lock()
+	h, ok := a.hosts[hostID]
+	if !ok {
+		a.mu.Unlock()
+		return model.Host{}, fmt.Errorf("找不到主機 %s", hostID)
+	}
+	h.Pinned = !h.Pinned
+	a.hosts[hostID] = h
+	allHosts := a.sortedHostsLocked()
+	a.mu.Unlock()
+
+	if a.store != nil {
+		_ = a.store.UpdateHostMeta(hostID, h.CustomName, h.Note, string(h.CustomDeviceType), h.Trusted, h.Pinned)
+	}
+	a.emitEvent("hosts:updated", allHosts)
+	return h, nil
+}
+
+// ClearOfflineHosts removes all offline hosts that are not pinned.
+func (a *App) ClearOfflineHosts() (int, error) {
+	a.mu.Lock()
+	removed := 0
+	for id, h := range a.hosts {
+		if !h.Online && !h.Pinned {
+			delete(a.hosts, id)
+			removed++
+		}
+	}
+	allHosts := a.sortedHostsLocked()
+	a.mu.Unlock()
+
+	if a.store != nil {
+		if _, err := a.store.ClearOfflineHosts(); err != nil {
+			return removed, err
+		}
+	}
+	a.emitEvent("hosts:updated", allHosts)
+	a.emitEvent("summary:updated", a.GetSummary())
+	return removed, nil
+}
+
+// RunTraceroute runs a cross-platform traceroute to the specified host.
+func (a *App) RunTraceroute(hostID string) ([]model.TracerouteHop, error) {
+	a.mu.Lock()
+	h, ok := a.hosts[hostID]
+	a.mu.Unlock()
+	if !ok {
+		return nil, fmt.Errorf("找不到主機 %s", hostID)
+	}
+	return scanner.RunTraceroute(context.Background(), h.IP)
+}
+
+// TestWebhook sends a test alert message to the configured webhook URL.
+func (a *App) TestWebhook(webhookURL string) error {
+	return monitor.SendWebhook(
+		webhookURL,
+		"Webhook 連線測試成功",
+		"您的 LAN Radar 外部告警推播已設定完成。",
+		"此為測試訊息",
+	)
 }
 
 // TrustAllHosts marks every currently tracked host as trusted.

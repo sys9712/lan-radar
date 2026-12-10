@@ -64,6 +64,8 @@ func ComputeDiff(prevHosts map[string]model.Host, scanned []model.Host, cfg mode
 			sc.FirstSeen = nowMs
 			sc.LastSeen = nowMs
 			sc.Online = true
+			sc.ChecksTotal = 1
+			sc.ChecksOnline = 1
 			sc.LatencyHistory = []model.LatencySample{sample}
 			nextMap[id] = sc
 
@@ -104,6 +106,8 @@ func ComputeDiff(prevHosts map[string]model.Host, scanned []model.Host, cfg mode
 			merged.DiscoveryInfo = sc.DiscoveryInfo
 		}
 		merged.Online = true
+		merged.ChecksTotal = prev.ChecksTotal + 1
+		merged.ChecksOnline = prev.ChecksOnline + 1
 		merged.RTTMs = sc.RTTMs
 		merged.MinRTTMs = sc.MinRTTMs
 		merged.MaxRTTMs = sc.MaxRTTMs
@@ -129,7 +133,8 @@ func ComputeDiff(prevHosts map[string]model.Host, scanned []model.Host, cfg mode
 		}
 
 		// Detect host coming back online.
-		if !wasOnline && cfg.NotifyOffline {
+		shouldNotifyOnlineOffline := cfg.NotifyOffline && (!cfg.OfflinePinnedOnly || merged.Pinned)
+		if !wasOnline && shouldNotifyOnlineOffline {
 			events = append(events, newAlert(
 				model.AlertHostOnline,
 				merged,
@@ -166,12 +171,14 @@ func ComputeDiff(prevHosts map[string]model.Host, scanned []model.Host, cfg mode
 		}
 	}
 
-	// Mark previously online hosts not seen in this scan as offline.
+	// Mark previously online hosts not seen in this scan as offline, and increment check counts.
 	for id, h := range nextMap {
 		if seenIDs[id] {
 			continue
 		}
-		if h.Online {
+		wasOnline := h.Online
+		h.ChecksTotal++
+		if wasOnline {
 			h.Online = false
 			h.LossPct = 100
 			h.LatencyHistory = appendLatencySample(h.LatencyHistory, model.LatencySample{
@@ -179,9 +186,7 @@ func ComputeDiff(prevHosts map[string]model.Host, scanned []model.Host, cfg mode
 				RTTMs:     0,
 				LossPct:   100,
 			})
-			nextMap[id] = h
-
-			if cfg.NotifyOffline {
+			if cfg.NotifyOffline && (!cfg.OfflinePinnedOnly || h.Pinned) {
 				events = append(events, newAlert(
 					model.AlertHostOffline,
 					h,
@@ -192,6 +197,7 @@ func ComputeDiff(prevHosts map[string]model.Host, scanned []model.Host, cfg mode
 				))
 			}
 		}
+		nextMap[id] = h
 	}
 
 	mergedList := make([]model.Host, 0, len(nextMap))
@@ -206,6 +212,9 @@ func ComputeDiff(prevHosts map[string]model.Host, scanned []model.Host, cfg mode
 	}
 
 	sort.Slice(mergedList, func(i, j int) bool {
+		if mergedList[i].Pinned != mergedList[j].Pinned {
+			return mergedList[i].Pinned
+		}
 		if mergedList[i].Online != mergedList[j].Online {
 			return mergedList[i].Online
 		}

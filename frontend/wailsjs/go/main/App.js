@@ -6,6 +6,10 @@ export function ClearAlerts() {
   return window['go']['main']['App']['ClearAlerts']();
 }
 
+export function ClearOfflineHosts() {
+  return window['go']['main']['App']['ClearOfflineHosts']();
+}
+
 export function DeepScanHost(arg1, arg2, arg3) {
   return window['go']['main']['App']['DeepScanHost'](arg1, arg2, arg3);
 }
@@ -50,6 +54,10 @@ export function OpenWebURL(arg1) {
   return window['go']['main']['App']['OpenWebURL'](arg1);
 }
 
+export function RunTraceroute(arg1) {
+  return window['go']['main']['App']['RunTraceroute'](arg1);
+}
+
 export function SaveConfig(arg1) {
   return window['go']['main']['App']['SaveConfig'](arg1);
 }
@@ -78,10 +86,18 @@ export function StopScan() {
   return window['go']['main']['App']['StopScan']();
 }
 
+export function TestWebhook(arg1) {
+  return window['go']['main']['App']['TestWebhook'](arg1);
+}
+
+export function ToggleHostPin(arg1) {
+  return window['go']['main']['App']['ToggleHostPin'](arg1);
+}
+
 export function TrustAllHosts() {
   return window['go']['main']['App']['TrustAllHosts']();
 }
 
-export function UpdateHostMeta(arg1, arg2, arg3, arg4, arg5) {
-  return window['go']['main']['App']['UpdateHostMeta'](arg1, arg2, arg3, arg4, arg5);
+export function UpdateHostMeta(arg1, arg2, arg3, arg4, arg5, arg6) {
+  return window['go']['main']['App']['UpdateHostMeta'](arg1, arg2, arg3, arg4, arg5, arg6);
 }

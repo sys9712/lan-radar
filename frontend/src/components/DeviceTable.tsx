@@ -1,30 +1,52 @@
-import type { RefObject } from 'react';
-import { Radar, Search, ShieldAlert, ShieldCheck } from 'lucide-react';
+import { useMemo, useState, type RefObject } from 'react';
+import {
+  ArrowDown,
+  ArrowUp,
+  Pin,
+  Radar,
+  Search,
+  ShieldAlert,
+  ShieldCheck,
+  Trash2,
+} from 'lucide-react';
 import type { DeviceType, Host } from '../types/lan';
 import {
   DEVICE_TYPE_META,
   DEVICE_TYPE_OPTIONS,
   getEffectiveDeviceType,
 } from '../lib/deviceTypes';
+import { CustomSelect, type SelectOption } from './CustomSelect';
 import { Sparkline } from './Sparkline';
 
-export type DeviceFilter = 'all' | 'online' | 'offline' | 'ports' | 'untrusted';
+export type DeviceFilter = 'all' | 'online' | 'offline' | 'ports' | 'untrusted' | 'pinned';
+type SortKey = 'status' | 'type' | 'ip' | 'name' | 'rtt' | 'uptime' | 'ports' | 'lastSeen';
+type SortDir = 'asc' | 'desc';
 
 interface DeviceTableProps {
   hosts: Host[];
+  cidr: string;
   selectedHostId: string | null;
   searchQuery: string;
   filter: DeviceFilter;
   typeFilter: 'all' | DeviceType;
+  subnetOnly: boolean;
   scanning: boolean;
   searchInputRef: RefObject<HTMLInputElement | null>;
   onSearchChange: (q: string) => void;
   onFilterChange: (f: DeviceFilter) => void;
   onTypeFilterChange: (t: 'all' | DeviceType) => void;
+  onToggleSubnetOnly: () => void;
   onSelectHost: (hostId: string) => void;
+  onTogglePin: (hostId: string) => void;
   onStartScan: () => void;
   onTrustAll: () => void;
+  onClearOffline: () => void;
 }
+
+const TYPE_FILTER_OPTIONS: SelectOption<'all' | DeviceType>[] = [
+  { value: 'all', label: '所有種類' },
+  ...DEVICE_TYPE_OPTIONS.map((t) => ({ value: t, label: DEVICE_TYPE_META[t].label })),
+];
 
 function getRttClass(rttMs: number, lossPct: number): string {
   if (lossPct > 0 || rttMs >= 150) return 'rtt-bad';
@@ -42,60 +64,150 @@ function formatRelativeTime(ts: number): string {
   return new Date(ts).toLocaleDateString();
 }
 
+function ipToNum(ip: string): number {
+  const parts = ip.split('.').map(Number);
+  if (parts.length !== 4 || parts.some(Number.isNaN)) return 0;
+  return (((parts[0] << 24) >>> 0) + (parts[1] << 16) + (parts[2] << 8) + parts[3]) >>> 0;
+}
+
+function getUptimePct(h: Host): number {
+  if (!h.checksTotal || h.checksTotal <= 0) return h.online ? 100 : 0;
+  return Math.round((h.checksOnline / h.checksTotal) * 100);
+}
+
+function extractSubnetPrefix(cidr: string): string {
+  const ip = cidr.split('/')[0]?.trim() || '';
+  const parts = ip.split('.');
+  if (parts.length === 4) {
+    return `${parts[0]}.${parts[1]}.${parts[2]}.`;
+  }
+  return '';
+}
+
 export function DeviceTable({
   hosts,
+  cidr,
   selectedHostId,
   searchQuery,
   filter,
   typeFilter,
+  subnetOnly,
   scanning,
   searchInputRef,
   onSearchChange,
   onFilterChange,
   onTypeFilterChange,
+  onToggleSubnetOnly,
   onSelectHost,
+  onTogglePin,
   onStartScan,
   onTrustAll,
+  onClearOffline,
 }: DeviceTableProps) {
+  const [sortKey, setSortKey] = useState<SortKey>('ip');
+  const [sortDir, setSortDir] = useState<SortDir>('asc');
+
+  const subnetPrefix = useMemo(() => extractSubnetPrefix(cidr), [cidr]);
+
+  const scopedHosts = useMemo(() => {
+    if (!subnetOnly || !subnetPrefix) return hosts;
+    return hosts.filter((h) => h.ip.startsWith(subnetPrefix));
+  }, [hosts, subnetOnly, subnetPrefix]);
+
   const counts = {
-    all: hosts.length,
-    online: hosts.filter((h) => h.online).length,
-    offline: hosts.filter((h) => !h.online).length,
-    ports: hosts.filter((h) => h.online && h.ports.length > 0).length,
-    untrusted: hosts.filter((h) => !h.trusted).length,
+    all: scopedHosts.length,
+    online: scopedHosts.filter((h) => h.online).length,
+    offline: scopedHosts.filter((h) => !h.online).length,
+    ports: scopedHosts.filter((h) => h.online && h.ports.length > 0).length,
+    untrusted: scopedHosts.filter((h) => !h.trusted).length,
+    pinned: scopedHosts.filter((h) => h.pinned).length,
+    removableOffline: scopedHosts.filter((h) => !h.online && !h.pinned).length,
+  };
+
+  const handleSort = (key: SortKey) => {
+    if (sortKey === key) {
+      setSortDir((d) => (d === 'asc' ? 'desc' : 'asc'));
+    } else {
+      setSortKey(key);
+      setSortDir(key === 'rtt' || key === 'ports' || key === 'lastSeen' ? 'desc' : 'asc');
+    }
   };
 
   const q = searchQuery.trim().toLowerCase();
-  const filtered = hosts.filter((h) => {
-    const effType = getEffectiveDeviceType(h);
-    if (filter === 'online' && !h.online) return false;
-    if (filter === 'offline' && h.online) return false;
-    if (filter === 'ports' && (!h.online || h.ports.length === 0)) return false;
-    if (filter === 'untrusted' && h.trusted) return false;
-    if (typeFilter !== 'all' && effType !== typeFilter) return false;
-    if (!q) return true;
-    const portStr = h.ports
-      .map((p) => `${p.port} ${p.service} ${p.httpTitle ?? ''} ${p.tlsCn ?? ''}`)
-      .join(' ')
-      .toLowerCase();
-    return (
-      h.ip.toLowerCase().includes(q) ||
-      h.mac.toLowerCase().includes(q) ||
-      h.hostname.toLowerCase().includes(q) ||
-      h.customName.toLowerCase().includes(q) ||
-      h.vendor.toLowerCase().includes(q) ||
-      h.note.toLowerCase().includes(q) ||
-      h.discoveryInfo.toLowerCase().includes(q) ||
-      DEVICE_TYPE_META[effType].label.toLowerCase().includes(q) ||
-      portStr.includes(q)
-    );
-  });
+  const filteredAndSorted = useMemo(() => {
+    const filtered = scopedHosts.filter((h) => {
+      const effType = getEffectiveDeviceType(h);
+      if (filter === 'online' && !h.online) return false;
+      if (filter === 'offline' && h.online) return false;
+      if (filter === 'ports' && (!h.online || h.ports.length === 0)) return false;
+      if (filter === 'untrusted' && h.trusted) return false;
+      if (filter === 'pinned' && !h.pinned) return false;
+      if (typeFilter !== 'all' && effType !== typeFilter) return false;
+      if (!q) return true;
+      const portStr = h.ports
+        .map((p) => `${p.port} ${p.service} ${p.httpTitle ?? ''} ${p.tlsCn ?? ''}`)
+        .join(' ')
+        .toLowerCase();
+      return (
+        h.ip.toLowerCase().includes(q) ||
+        h.mac.toLowerCase().includes(q) ||
+        h.hostname.toLowerCase().includes(q) ||
+        h.customName.toLowerCase().includes(q) ||
+        h.vendor.toLowerCase().includes(q) ||
+        h.note.toLowerCase().includes(q) ||
+        h.discoveryInfo.toLowerCase().includes(q) ||
+        DEVICE_TYPE_META[effType].label.toLowerCase().includes(q) ||
+        portStr.includes(q)
+      );
+    });
+
+    const dir = sortDir === 'asc' ? 1 : -1;
+    return [...filtered].sort((a, b) => {
+      // Pinned hosts always stay at top
+      if (a.pinned !== b.pinned) return a.pinned ? -1 : 1;
+
+      switch (sortKey) {
+        case 'status':
+          return (Number(b.online) - Number(a.online)) * dir;
+        case 'type':
+          return getEffectiveDeviceType(a).localeCompare(getEffectiveDeviceType(b)) * dir;
+        case 'ip':
+          if (a.online !== b.online && sortDir === 'asc') {
+            return a.online ? -1 : 1;
+          }
+          return (ipToNum(a.ip) - ipToNum(b.ip)) * dir;
+        case 'name': {
+          const na = (a.customName || a.hostname || a.ip).toLowerCase();
+          const nb = (b.customName || b.hostname || b.ip).toLowerCase();
+          return na.localeCompare(nb) * dir;
+        }
+        case 'rtt': {
+          const ra = a.online ? a.rttMs : Number.MAX_SAFE_INTEGER;
+          const rb = b.online ? b.rttMs : Number.MAX_SAFE_INTEGER;
+          return (ra - rb) * dir;
+        }
+        case 'uptime':
+          return (getUptimePct(a) - getUptimePct(b)) * dir;
+        case 'ports':
+          return (a.ports.length - b.ports.length) * dir;
+        case 'lastSeen':
+          return (a.lastSeen - b.lastSeen) * dir;
+        default:
+          return 0;
+      }
+    });
+  }, [scopedHosts, filter, typeFilter, q, sortKey, sortDir]);
+
+  const renderSortIcon = (key: SortKey) => {
+    if (sortKey !== key) return null;
+    return sortDir === 'asc' ? <ArrowUp size={11} /> : <ArrowDown size={11} />;
+  };
 
   return (
     <div style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
-      <div className="filter-bar">
+      <div className="filter-bar" style={{ flexWrap: 'wrap', height: 'auto', padding: '7px 14px', gap: '8px' }}>
         <div style={{ display: 'flex', alignItems: 'center', gap: '8px', minWidth: 0 }}>
-          <div className="search-box" style={{ width: '240px' }}>
+          <div className="search-box" style={{ width: '215px' }}>
             <Search size={14} className="search-box-icon" />
             <input
               ref={searchInputRef}
@@ -103,36 +215,40 @@ export function DeviceTable({
               className="search-input"
               value={searchQuery}
               onChange={(e) => onSearchChange(e.target.value)}
-              placeholder="搜尋 IP、主機、種類、MAC、Port..."
+              placeholder="搜尋 IP、主機、種類、MAC..."
               aria-label="搜尋裝置"
             />
             <span className="search-kbd">⌘K</span>
           </div>
 
-          <select
-            className="control-select"
-            style={{ height: '30px', fontSize: '12px' }}
+          <CustomSelect
             value={typeFilter}
-            onChange={(e) => onTypeFilterChange(e.target.value as 'all' | DeviceType)}
-            aria-label="依設備種類篩選"
+            options={TYPE_FILTER_OPTIONS}
+            onChange={onTypeFilterChange}
+            ariaLabel="依設備種類篩選"
+            compact
+            minWidth={122}
+          />
+
+          <button
+            type="button"
+            className={`filter-pill ${subnetOnly ? 'active' : ''}`}
+            onClick={onToggleSubnetOnly}
+            title="切換只顯示目前目標網段或顯示所有歷史網段"
           >
-            <option value="all">所有種類</option>
-            {DEVICE_TYPE_OPTIONS.map((t) => (
-              <option key={t} value={t}>
-                {DEVICE_TYPE_META[t].label}
-              </option>
-            ))}
-          </select>
+            {subnetOnly ? '僅目前網段' : '全部網段'}
+          </button>
         </div>
 
-        <div className="filter-pills">
+        <div className="filter-pills" style={{ flexWrap: 'wrap' }}>
           {(
             [
               ['all', '全部', counts.all],
               ['online', '在線', counts.online],
               ['offline', '離線', counts.offline],
-              ['ports', '有開放 Port', counts.ports],
-              ['untrusted', '陌生未信任', counts.untrusted],
+              ['pinned', '已釘選', counts.pinned],
+              ['ports', '有埠', counts.ports],
+              ['untrusted', '陌生', counts.untrusted],
             ] as const
           ).map(([key, label, count]) => (
             <button
@@ -161,6 +277,18 @@ export function DeviceTable({
               全部信任
             </button>
           )}
+
+          {counts.removableOffline > 0 && (
+            <button
+              type="button"
+              className="btn btn-sm"
+              onClick={onClearOffline}
+              title="清除所有未釘選的離線舊裝置紀錄"
+            >
+              <Trash2 size={12} />
+              清理離線
+            </button>
+          )}
         </div>
       </div>
 
@@ -171,7 +299,7 @@ export function DeviceTable({
             尚未掃描任何內網裝置
           </div>
           <div style={{ maxWidth: '360px', fontSize: '12.5px' }}>
-            確認上方目標網段（CIDR）後，點擊「立即掃描」即可探索區域網路內的所有電腦 IP、種類、MAC、延遲與開放 Port。
+            確認上方目標網段（CIDR）後，點擊「立即掃描」即可即時串流顯示所有電腦 IP、種類、MAC、延遲與開放 Port。
           </div>
           <button
             type="button"
@@ -183,34 +311,48 @@ export function DeviceTable({
             立即開始首次掃描
           </button>
         </div>
-      ) : filtered.length === 0 ? (
+      ) : filteredAndSorted.length === 0 ? (
         <div className="empty-state">
           <div style={{ fontSize: '14px', fontWeight: 600, color: 'var(--text-primary)' }}>
             沒有符合篩選條件的裝置
           </div>
-          <div style={{ fontSize: '12.5px' }}>請調整關鍵字或切換狀態 / 種類篩選條件。</div>
+          <div style={{ fontSize: '12.5px' }}>請調整關鍵字、網段範圍或狀態 / 種類篩選條件。</div>
         </div>
       ) : (
         <div className="table-scroll">
           <table className="data-table">
             <thead>
               <tr>
-                <th style={{ width: '70px' }}>狀態</th>
-                <th style={{ width: '104px' }}>設備種類</th>
-                <th style={{ width: '128px' }}>IP 位址</th>
-                <th style={{ width: '175px' }}>主機名稱 / 信任</th>
-                <th style={{ width: '180px' }}>MAC 與網卡廠商</th>
-                <th style={{ width: '142px' }} className="align-right">
-                  延遲 / 趨勢
+                <th style={{ width: '34px' }} title="釘選重要主機置頂" />
+                <th style={{ width: '68px' }} className="sortable-th" onClick={() => handleSort('status')}>
+                  <span className="th-inner">狀態 {renderSortIcon('status')}</span>
                 </th>
-                <th>開放 Port 與服務</th>
-                <th style={{ width: '82px' }} className="align-right">
-                  最後在線
+                <th style={{ width: '98px' }} className="sortable-th" onClick={() => handleSort('type')}>
+                  <span className="th-inner">種類 {renderSortIcon('type')}</span>
+                </th>
+                <th style={{ width: '122px' }} className="sortable-th" onClick={() => handleSort('ip')}>
+                  <span className="th-inner">IP 位址 {renderSortIcon('ip')}</span>
+                </th>
+                <th style={{ width: '165px' }} className="sortable-th" onClick={() => handleSort('name')}>
+                  <span className="th-inner">主機名稱 / 信任 {renderSortIcon('name')}</span>
+                </th>
+                <th style={{ width: '168px' }}>MAC 與網卡廠商</th>
+                <th style={{ width: '132px' }} className="align-right sortable-th" onClick={() => handleSort('rtt')}>
+                  <span className="th-inner">延遲 / 趨勢 {renderSortIcon('rtt')}</span>
+                </th>
+                <th style={{ width: '66px' }} className="align-right sortable-th" onClick={() => handleSort('uptime')}>
+                  <span className="th-inner">可用率 {renderSortIcon('uptime')}</span>
+                </th>
+                <th className="sortable-th" onClick={() => handleSort('ports')}>
+                  <span className="th-inner">開放 Port {renderSortIcon('ports')}</span>
+                </th>
+                <th style={{ width: '78px' }} className="align-right sortable-th" onClick={() => handleSort('lastSeen')}>
+                  <span className="th-inner">最後在線 {renderSortIcon('lastSeen')}</span>
                 </th>
               </tr>
             </thead>
             <tbody>
-              {filtered.map((h) => {
+              {filteredAndSorted.map((h) => {
                 const isSelected = h.id === selectedHostId;
                 const effType = getEffectiveDeviceType(h);
                 const meta = DEVICE_TYPE_META[effType];
@@ -218,6 +360,7 @@ export function DeviceTable({
                 const displayName = h.customName || h.hostname || '—';
                 const visiblePorts = h.ports.slice(0, 3);
                 const extraCount = h.ports.length - visiblePorts.length;
+                const uptime = getUptimePct(h);
 
                 return (
                   <tr
@@ -225,6 +368,20 @@ export function DeviceTable({
                     className={`${isSelected ? 'selected' : ''} ${!h.online ? 'offline-row' : ''}`}
                     onClick={() => onSelectHost(h.id)}
                   >
+                    <td style={{ padding: '0 6px' }}>
+                      <button
+                        type="button"
+                        className={`pin-btn ${h.pinned ? 'pinned' : ''}`}
+                        title={h.pinned ? '取消釘選' : '釘選為重要主機（置頂與專屬離線告警）'}
+                        aria-label={h.pinned ? '取消釘選' : '釘選主機'}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onTogglePin(h.id);
+                        }}
+                      >
+                        <Pin size={12} fill={h.pinned ? 'currentColor' : 'none'} />
+                      </button>
+                    </td>
                     <td>
                       <span className="status-cell">
                         <span className={`status-dot ${h.online ? 'online' : 'offline'}`} />
@@ -291,13 +448,28 @@ export function DeviceTable({
                           <span className={`tabular-mono ${getRttClass(h.rttMs, h.lossPct)}`}>
                             {h.rttMs.toFixed(1)} ms
                           </span>
-                          <Sparkline samples={h.latencyHistory} width={52} height={18} />
+                          <Sparkline samples={h.latencyHistory} width={48} height={18} />
                         </div>
                       ) : (
                         <span className="tabular-mono" style={{ color: 'var(--text-muted)' }}>
                           —
                         </span>
                       )}
+                    </td>
+                    <td
+                      className="align-right tabular-mono"
+                      style={{
+                        fontSize: '11.5px',
+                        color:
+                          uptime >= 95
+                            ? 'var(--status-online)'
+                            : uptime >= 70
+                              ? 'var(--status-warning)'
+                              : 'var(--text-muted)',
+                      }}
+                      title={`歷史在線 ${h.checksOnline || (h.online ? 1 : 0)} / ${h.checksTotal || 1} 次掃描`}
+                    >
+                      {uptime}%
                     </td>
                     <td>
                       <div className="port-list-inline">

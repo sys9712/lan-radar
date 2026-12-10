@@ -1,16 +1,23 @@
 import { useEffect, useState } from 'react';
-import { Download, Save } from 'lucide-react';
+import { Download, Save, Send } from 'lucide-react';
 import type { ScanConfig } from '../types/lan';
 
 interface SettingsViewProps {
   config: ScanConfig;
   onSaveConfig: (cfg: ScanConfig) => Promise<void>;
+  onTestWebhook: (url: string) => Promise<void>;
   onExport: (format: 'csv' | 'json') => Promise<void>;
 }
 
-export function SettingsView({ config, onSaveConfig, onExport }: SettingsViewProps) {
+export function SettingsView({
+  config,
+  onSaveConfig,
+  onTestWebhook,
+  onExport,
+}: SettingsViewProps) {
   const [draft, setDraft] = useState<ScanConfig>(config);
   const [saving, setSaving] = useState(false);
+  const [testingWebhook, setTestingWebhook] = useState(false);
 
   useEffect(() => {
     setDraft(config);
@@ -25,13 +32,22 @@ export function SettingsView({ config, onSaveConfig, onExport }: SettingsViewPro
     }
   };
 
+  const handleTestWebhook = async () => {
+    setTestingWebhook(true);
+    try {
+      await onTestWebhook(draft.webhookUrl);
+    } finally {
+      setTestingWebhook(false);
+    }
+  };
+
   return (
     <div className="page-scroll">
       <div className="page-header">
         <div>
           <h1 className="page-title">掃描設定與報表匯出</h1>
           <p className="page-subtitle">
-            調整並發效能、自訂 Port 清單、告警通知規則，或匯出內網資產盤點報表
+            調整並發效能、自訂 Port 清單、告警降噪規則、Webhook 推播，或匯出資產報表
           </p>
         </div>
 
@@ -102,7 +118,7 @@ export function SettingsView({ config, onSaveConfig, onExport }: SettingsViewPro
         </section>
 
         <section className="settings-panel">
-          <div style={{ fontWeight: 600, fontSize: '14px' }}>變動偵測與通知規則</div>
+          <div style={{ fontWeight: 600, fontSize: '14px' }}>變動偵測與降噪通知規則</div>
 
           <label className="toggle-row">
             <span>啟用作業系統原生桌面通知</span>
@@ -131,6 +147,16 @@ export function SettingsView({ config, onSaveConfig, onExport }: SettingsViewPro
             />
           </label>
 
+          <label className="toggle-row" style={{ paddingLeft: '14px', color: 'var(--text-secondary)' }}>
+            <span>↳ 僅針對「已釘選的重要主機」發送上下線告警（降低日常筆電休眠噪音）</span>
+            <input
+              type="checkbox"
+              disabled={!draft.notifyOffline}
+              checked={draft.offlinePinnedOnly}
+              onChange={(e) => setDraft({ ...draft, offlinePinnedOnly: e.target.checked })}
+            />
+          </label>
+
           <label className="toggle-row">
             <span>裝置開放或關閉 Port 時告警 (PORT_OPENED / CLOSED)</span>
             <input
@@ -151,9 +177,40 @@ export function SettingsView({ config, onSaveConfig, onExport }: SettingsViewPro
         </section>
 
         <section className="settings-panel">
+          <div style={{ fontWeight: 600, fontSize: '14px' }}>外部 Webhook 告警推播</div>
+          <p style={{ margin: 0, fontSize: '12.5px', color: 'var(--text-secondary)' }}>
+            自動相容 Discord Webhook、Slack Incoming Webhook 或自訂 JSON API 端點，內網異常時即時推播到手機或群組。
+          </p>
+          <div className="field-row">
+            <label className="field-label" htmlFor="cfg-webhook-url">
+              Webhook URL（留空代表停用）
+            </label>
+            <input
+              id="cfg-webhook-url"
+              type="url"
+              className="control-input tabular-mono"
+              value={draft.webhookUrl}
+              onChange={(e) => setDraft({ ...draft, webhookUrl: e.target.value })}
+              placeholder="https://discord.com/api/webhooks/..."
+            />
+          </div>
+          <div>
+            <button
+              type="button"
+              className="btn btn-sm"
+              onClick={handleTestWebhook}
+              disabled={!draft.webhookUrl.trim() || testingWebhook}
+            >
+              <Send size={13} />
+              {testingWebhook ? '發送中...' : '發送測試通知'}
+            </button>
+          </div>
+        </section>
+
+        <section className="settings-panel">
           <div style={{ fontWeight: 600, fontSize: '14px' }}>匯出內網狀態報表</div>
           <p style={{ margin: 0, fontSize: '12.5px', color: 'var(--text-secondary)' }}>
-            將目前已知的內網主機清單（含 IP、MAC、網卡廠商、延遲、開放 Port 與自訂備註）匯出留存。
+            將目前已知的內網主機清單（含 IP、種類、信任狀態、MAC、網卡廠商、延遲、開放 Port 與自訂備註）匯出留存。
           </p>
           <div style={{ display: 'flex', gap: '10px', marginTop: '4px' }}>
             <button type="button" className="btn" onClick={() => onExport('csv')}>

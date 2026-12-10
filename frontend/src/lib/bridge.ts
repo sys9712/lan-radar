@@ -6,6 +6,7 @@ import type {
   NetworkInterface,
   ScanConfig,
   ScanProgress,
+  TracerouteHop,
 } from '../types/lan';
 
 declare global {
@@ -26,9 +27,14 @@ declare global {
             customName: string,
             note: string,
             customDeviceType: string,
-            trusted: boolean
+            trusted: boolean,
+            pinned: boolean
           ): Promise<Host>;
+          ToggleHostPin(hostID: string): Promise<Host>;
           TrustAllHosts(): Promise<void>;
+          ClearOfflineHosts(): Promise<number>;
+          RunTraceroute(hostID: string): Promise<TracerouteHop[]>;
+          TestWebhook(webhookURL: string): Promise<void>;
           SendWakeOnLAN(hostID: string): Promise<void>;
           OpenWebURL(rawURL: string): Promise<void>;
           StartLivePing(hostID: string): Promise<void>;
@@ -111,8 +117,10 @@ export const api = {
         enableOsNotify: true,
         notifyNewDevice: true,
         notifyOffline: true,
+        offlinePinnedOnly: false,
         notifyPortChange: true,
         notifyIpChange: true,
+        webhookUrl: '',
       };
     }
     return app.GetConfig();
@@ -147,17 +155,42 @@ export const api = {
     customName: string,
     note: string,
     customDeviceType: string,
-    trusted: boolean
+    trusted: boolean,
+    pinned: boolean
   ): Promise<Host | null> {
     const app = getApp();
     if (!app) return null;
-    return app.UpdateHostMeta(hostID, customName, note, customDeviceType, trusted);
+    return app.UpdateHostMeta(hostID, customName, note, customDeviceType, trusted, pinned);
+  },
+
+  async toggleHostPin(hostID: string): Promise<Host | null> {
+    const app = getApp();
+    if (!app) return null;
+    return app.ToggleHostPin(hostID);
   },
 
   async trustAllHosts(): Promise<void> {
     const app = getApp();
     if (!app) return;
     return app.TrustAllHosts();
+  },
+
+  async clearOfflineHosts(): Promise<number> {
+    const app = getApp();
+    if (!app) return 0;
+    return app.ClearOfflineHosts();
+  },
+
+  async runTraceroute(hostID: string): Promise<TracerouteHop[]> {
+    const app = getApp();
+    if (!app) return [];
+    return (await app.RunTraceroute(hostID)) ?? [];
+  },
+
+  async testWebhook(webhookURL: string): Promise<void> {
+    const app = getApp();
+    if (!app) return;
+    return app.TestWebhook(webhookURL);
   },
 
   async sendWakeOnLAN(hostID: string): Promise<void> {
@@ -232,6 +265,11 @@ export const api = {
   onScanProgress(cb: (p: ScanProgress) => void): () => void {
     if (!window.runtime?.EventsOn) return () => {};
     return window.runtime.EventsOn('scan:progress', (data) => cb(data as ScanProgress));
+  },
+
+  onHostFound(cb: (host: Host) => void): () => void {
+    if (!window.runtime?.EventsOn) return () => {};
+    return window.runtime.EventsOn('scan:host_found', (data) => cb(data as Host));
   },
 
   onHostsUpdated(cb: (hosts: Host[]) => void): () => void {

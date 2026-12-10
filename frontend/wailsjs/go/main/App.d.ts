@@ -4,6 +4,8 @@ import {model} from '../models';
 
 export function ClearAlerts():Promise<void>;
 
+export function ClearOfflineHosts():Promise<number>;
+
 export function DeepScanHost(arg1:string,arg2:string,arg3:string):Promise<model.Host>;
 
 export function DeleteHost(arg1:string):Promise<void>;
@@ -26,6 +28,8 @@ export function MarkAllAlertsRead():Promise<void>;
 
 export function OpenWebURL(arg1:string):Promise<void>;
 
+export function RunTraceroute(arg1:string):Promise<Array<model.TracerouteHop>>;
+
 export function SaveConfig(arg1:model.ScanConfig):Promise<model.ScanConfig>;
 
 export function SaveReportToFile(arg1:string):Promise<string>;
@@ -40,6 +44,10 @@ export function StopLivePing():Promise<void>;
 
 export function StopScan():Promise<void>;
 
+export function TestWebhook(arg1:string):Promise<void>;
+
+export function ToggleHostPin(arg1:string):Promise<model.Host>;
+
 export function TrustAllHosts():Promise<void>;
 
-export function UpdateHostMeta(arg1:string,arg2:string,arg3:string,arg4:string,arg5:boolean):Promise<model.Host>;
+export function UpdateHostMeta(arg1:string,arg2:string,arg3:string,arg4:string,arg5:boolean,arg6:boolean):Promise<model.Host>;
