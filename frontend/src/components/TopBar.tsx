@@ -3,7 +3,6 @@ import {
   Clock,
   Moon,
   Play,
-  Radar,
   Square,
   Sun,
 } from 'lucide-react';
@@ -76,9 +75,13 @@ export function TopBar({
     <header className="top-bar">
       <div className="top-bar-left">
         <div className="brand-mark">
-          <div className="brand-icon">
-            <Radar size={16} />
-          </div>
+          <img
+            src="/appicon.png"
+            alt="LAN Radar"
+            width={26}
+            height={26}
+            style={{ borderRadius: '6px', display: 'block', flexShrink: 0 }}
+          />
           <span className="brand-title">LAN Radar</span>
         </div>
 

@@ -6,12 +6,16 @@ import (
 	"github.com/wailsapp/wails/v2"
 	"github.com/wailsapp/wails/v2/pkg/options"
 	"github.com/wailsapp/wails/v2/pkg/options/assetserver"
+	"github.com/wailsapp/wails/v2/pkg/options/linux"
 	"github.com/wailsapp/wails/v2/pkg/options/mac"
 	"github.com/wailsapp/wails/v2/pkg/options/windows"
 )
 
 //go:embed all:frontend/dist
 var assets embed.FS
+
+//go:embed build/appicon.png
+var appIcon []byte
 
 func main() {
 	app := NewApp()
@@ -31,11 +35,15 @@ func main() {
 		Bind: []interface{}{
 			app,
 		},
+		Linux: &linux.Options{
+			Icon: appIcon,
+		},
 		Mac: &mac.Options{
 			TitleBar: mac.TitleBarDefault(),
 			About: &mac.AboutInfo{
 				Title:   "LAN Radar",
-				Message: "跨平台內網網路掃描與即時狀態監控工具",
+				Message: "跨平台內網網路掃描與網路工具百寶箱",
+				Icon:    appIcon,
 			},
 		},
 		Windows: &windows.Options{
