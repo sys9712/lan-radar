@@ -345,16 +345,29 @@ func (a *App) StartScan(cidr, portPreset, customPorts string) error {
 
 		now := time.Now()
 		a.mu.Lock()
+		prevIDs := make(map[string]struct{}, len(a.hosts))
+		for id := range a.hosts {
+			prevIDs[id] = struct{}{}
+		}
 		merged, alerts := monitor.ComputeDiff(a.hosts, scanned, cfg, now)
 		nextMap := make(map[string]model.Host, len(merged))
 		for _, h := range merged {
 			nextMap[h.ID] = h
+		}
+		var removedIDs []string
+		for id := range prevIDs {
+			if _, exists := nextMap[id]; !exists {
+				removedIDs = append(removedIDs, id)
+			}
 		}
 		a.hosts = nextMap
 		a.lastScanAt = now.UnixMilli()
 		a.mu.Unlock()
 
 		if a.store != nil {
+			for _, id := range removedIDs {
+				_ = a.store.DeleteHost(id)
+			}
 			_ = a.store.SaveHosts(merged)
 			_ = a.store.SaveAlerts(alerts)
 		}

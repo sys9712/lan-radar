@@ -145,7 +145,7 @@ export function App() {
     const offVlans = api.onVLANsUpdated((list) => setVlans(list));
     const offHostFound = api.onHostFound((found) => {
       setHosts((prev) => {
-        const idx = prev.findIndex((h) => h.ip === found.ip || h.id === found.id);
+        const idx = prev.findIndex((h) => h.ip === found.ip || (!h.ip && h.id === found.id));
         if (idx >= 0) {
           const next = [...prev];
           next[idx] = {

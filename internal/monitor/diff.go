@@ -15,10 +15,30 @@ const MaxLatencyHistory = 40
 
 // ComputeDiff merges newly scanned online hosts with previously known hosts (keyed by MAC, fallback IP),
 // updates latency history, preserves custom metadata, and produces change alerts.
+// When the same MAC is observed on multiple IPs simultaneously in a single scan (e.g. IP alias,
+// dual static+DHCP, or ARP proxy), records are split and keyed as "MAC|IP" so they do not overwrite
+// each other or emit false IP_CHANGED alerts.
 func ComputeDiff(prevHosts map[string]model.Host, scanned []model.Host, cfg model.ScanConfig, now time.Time) ([]model.Host, []model.AlertEvent) {
 	nowMs := now.UnixMilli()
 	var events []model.AlertEvent
 	nextMap := make(map[string]model.Host, len(prevHosts)+len(scanned))
+
+	// Detect MACs that appear with multiple distinct IPs in this scan or are already split as "MAC|IP".
+	scannedIPsByMAC := make(map[string]map[string]struct{}, len(scanned))
+	for _, sc := range scanned {
+		if sc.MAC != "" && sc.IP != "" {
+			if scannedIPsByMAC[sc.MAC] == nil {
+				scannedIPsByMAC[sc.MAC] = make(map[string]struct{})
+			}
+			scannedIPsByMAC[sc.MAC][sc.IP] = struct{}{}
+		}
+	}
+	multiIPMACs := make(map[string]bool)
+	for mac, ips := range scannedIPsByMAC {
+		if len(ips) > 1 {
+			multiIPMACs[mac] = true
+		}
+	}
 
 	// Build secondary index by IP for matching when a host previously had no MAC (ip:...) and now has a MAC.
 	prevByIP := make(map[string]string, len(prevHosts))
@@ -27,22 +47,39 @@ func ComputeDiff(prevHosts map[string]model.Host, scanned []model.Host, cfg mode
 		if h.IP != "" {
 			prevByIP[h.IP] = id
 		}
+		if h.MAC != "" && strings.HasPrefix(id, h.MAC+"|") {
+			multiIPMACs[h.MAC] = true
+		}
 	}
 
 	seenIDs := make(map[string]bool, len(scanned))
 
 	for _, sc := range scanned {
-		id := sc.ID
-		if id == "" {
-			if sc.MAC != "" {
-				id = sc.MAC
+		var id string
+		if sc.MAC != "" {
+			if multiIPMACs[sc.MAC] && sc.IP != "" {
+				id = sc.MAC + "|" + sc.IP
 			} else {
-				id = "ip:" + sc.IP
+				id = sc.MAC
 			}
-			sc.ID = id
+		} else if sc.IP != "" {
+			id = "ip:" + sc.IP
+		} else {
+			id = sc.ID
 		}
+		sc.ID = id
 
 		prev, existed := nextMap[id]
+		if !existed {
+			// If this MAC was just split into "MAC|IP", migrate the previous single-MAC record whose IP matches.
+			if sc.MAC != "" && multiIPMACs[sc.MAC] {
+				if legacy, ok := nextMap[sc.MAC]; ok && legacy.IP == sc.IP {
+					prev = legacy
+					delete(nextMap, sc.MAC)
+					existed = true
+				}
+			}
+		}
 		if !existed {
 			// Check if we previously tracked this device under "ip:<ip>" before MAC was known.
 			if oldID, ok := prevByIP[sc.IP]; ok && strings.HasPrefix(oldID, "ip:") && sc.MAC != "" {
