@@ -1,4 +1,4 @@
-import { useMemo, useState, type RefObject } from 'react';
+import { useMemo, useState, type CSSProperties, type RefObject } from 'react';
 import {
   ArrowDown,
   ArrowUp,
@@ -15,6 +15,7 @@ import {
   DEVICE_TYPE_OPTIONS,
   getEffectiveDeviceType,
 } from '../lib/deviceTypes';
+import { buildSharedMACGroups, normalizeMACKey } from '../lib/macGroups';
 import { findMatchingVLAN } from '../lib/vlanMatch';
 import { CustomSelect, type SelectOption } from './CustomSelect';
 import { Sparkline } from './Sparkline';
@@ -112,6 +113,7 @@ export function DeviceTable({
   const [vlanFilter, setVlanFilter] = useState<string>('all');
 
   const subnetPrefix = useMemo(() => extractSubnetPrefix(cidr), [cidr]);
+  const sharedMACGroups = useMemo(() => buildSharedMACGroups(hosts), [hosts]);
 
   const vlanFilterOptions = useMemo<SelectOption<string>[]>(
     () => [
@@ -359,7 +361,7 @@ export function DeviceTable({
                 <th style={{ width: '88px' }} className="sortable-th" onClick={() => handleSort('type')}>
                   <span className="th-inner">種類 {renderSortIcon('type')}</span>
                 </th>
-                <th style={{ width: '158px' }} className="sortable-th" onClick={() => handleSort('ip')}>
+                <th style={{ width: '192px' }} className="sortable-th" onClick={() => handleSort('ip')}>
                   <span className="th-inner">IP 位址 {renderSortIcon('ip')}</span>
                 </th>
                 <th style={{ width: '175px' }} className="sortable-th" onClick={() => handleSort('name')}>
@@ -391,11 +393,24 @@ export function DeviceTable({
                 const extraCount = h.ports.length - visiblePorts.length;
                 const uptime = getUptimePct(h);
                 const matchedVLAN = findMatchingVLAN(h.ip, vlans);
+                const macGroup = h.mac ? sharedMACGroups.get(normalizeMACKey(h.mac)) : undefined;
+                const GroupIcon = macGroup?.icon;
+                const rowStyle = macGroup
+                  ? ({
+                      '--mac-group-color': macGroup.color,
+                      '--mac-group-bg': macGroup.bg,
+                      '--mac-group-bg-hover': macGroup.bgHover,
+                      '--mac-group-border': macGroup.border,
+                    } as CSSProperties)
+                  : undefined;
 
                 return (
                   <tr
                     key={h.id}
-                    className={`${isSelected ? 'selected' : ''} ${!h.online ? 'offline-row' : ''}`}
+                    className={`${isSelected ? 'selected' : ''} ${!h.online ? 'offline-row' : ''} ${
+                      macGroup ? 'shared-mac-row' : ''
+                    }`}
+                    style={rowStyle}
                     onClick={() => onSelectHost(h.id)}
                   >
                     <td style={{ padding: '0 6px' }}>
@@ -433,7 +448,25 @@ export function DeviceTable({
                         color: 'var(--text-primary)',
                       }}
                     >
-                      {h.ip}
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                        <span>{h.ip}</span>
+                        {macGroup && GroupIcon && (
+                          <button
+                            type="button"
+                            className="mac-group-badge"
+                            title={`同 MAC 群組 ${macGroup.label}（共 ${macGroup.count} 個 IP：${macGroup.ips.join(', ')}）— 點擊篩選此 MAC`}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              onSearchChange(
+                                searchQuery.trim().toUpperCase() === macGroup.mac ? '' : macGroup.mac
+                              );
+                            }}
+                          >
+                            <GroupIcon size={11} />
+                            <span>{macGroup.label}</span>
+                          </button>
+                        )}
+                      </div>
                     </td>
                     <td>
                       <div style={{ display: 'flex', alignItems: 'center', gap: '5px', overflow: 'hidden' }}>
@@ -478,7 +511,14 @@ export function DeviceTable({
                     </td>
                     <td>
                       <div style={{ display: 'flex', flexDirection: 'column', lineHeight: 1.2 }}>
-                        <span className="tabular-mono" style={{ fontSize: '11.5px' }}>
+                        <span
+                          className="tabular-mono"
+                          style={{
+                            fontSize: '11.5px',
+                            color: macGroup ? macGroup.color : undefined,
+                            fontWeight: macGroup ? 600 : undefined,
+                          }}
+                        >
                           {h.mac || '—'}
                         </span>
                         <span
