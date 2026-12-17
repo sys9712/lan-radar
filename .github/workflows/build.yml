@@ -5,10 +5,23 @@ on:
     branches: [main]
     tags: ["v*"]
   workflow_dispatch:
+    inputs:
+      platform:
+        description: "選擇要編譯的平台"
+        required: true
+        default: "all"
+        type: choice
+        options:
+          - all
+          - linux
+          - windows
+          - macos
 
 jobs:
   test-backend:
     runs-on: ubuntu-latest
+    outputs:
+      matrix: ${{ steps.set-matrix.outputs.matrix }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
@@ -16,25 +29,25 @@ jobs:
           go-version: "1.24"
       - run: mkdir -p frontend/dist && touch frontend/dist/.gitkeep
       - run: go test -v ./internal/...
+      - id: set-matrix
+        run: |
+          WIN='{"os":"windows-latest","platform":"windows/amd64","artifact_name":"lan-radar-windows-amd64","tags":""}'
+          MAC='{"os":"macos-latest","platform":"darwin/universal","artifact_name":"lan-radar-macos-universal","tags":""}'
+          LIN='{"os":"ubuntu-24.04","platform":"linux/amd64","artifact_name":"lan-radar-linux-amd64","tags":"-tags webkit2_41"}'
+          case "${{ inputs.platform || 'all' }}" in
+            windows) MATRIX="[$WIN]" ;;
+            macos)   MATRIX="[$MAC]" ;;
+            linux)   MATRIX="[$LIN]" ;;
+            *)       MATRIX="[$WIN,$MAC,$LIN]" ;;
+          esac
+          echo "matrix=$MATRIX" >> "$GITHUB_OUTPUT"
 
   build:
     needs: test-backend
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - os: windows-latest
-            platform: windows/amd64
-            artifact_name: lan-radar-windows-amd64
-            tags: ""
-          - os: macos-latest
-            platform: darwin/universal
-            artifact_name: lan-radar-macos-universal
-            tags: ""
-          - os: ubuntu-24.04
-            platform: linux/amd64
-            artifact_name: lan-radar-linux-amd64
-            tags: "-tags webkit2_41"
+        include: ${{ fromJson(needs.test-backend.outputs.matrix) }}
 
     runs-on: ${{ matrix.os }}
     steps:
