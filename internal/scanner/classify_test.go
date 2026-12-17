@@ -65,8 +65,20 @@ func TestClassifyDevice(t *testing.T) {
 
 func TestExtractHTMLTitle(t *testing.T) {
 	html := "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\n\r\n<html><head><title>  Synology DiskStation &amp; DSM  </title></head></html>"
-	got := extractHTMLTitle(html)
+	got := ExtractHTMLTitle(html)
 	if got != "Synology DiskStation & DSM" {
 		t.Fatalf("unexpected title: %q", got)
+	}
+
+	// Long Traditional Chinese title (>72 runes) must truncate without splitting multi-byte UTF-8 chars.
+	longZH := "<title>" + "企業路由器管理介面後台監控系統狀態總覽頁" + "企業路由器管理介面後台監控系統狀態總覽頁" + "企業路由器管理介面後台監控系統狀態總覽頁" + "企業路由器管理介面後台監控系統狀態總覽頁" + "</title>"
+	gotZH := ExtractHTMLTitle(longZH)
+	if len([]rune(gotZH)) != 75 || gotZH[len(gotZH)-3:] != "..." {
+		t.Fatalf("expected 72 runes + ellipsis, got %d runes: %q", len([]rune(gotZH)), gotZH)
+	}
+	for _, r := range gotZH {
+		if r == '\uFFFD' {
+			t.Fatalf("corrupted UTF-8 rune in truncated title: %q", gotZH)
+		}
 	}
 }

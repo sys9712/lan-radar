@@ -167,6 +167,25 @@ func ParseRoutingTable(output, goos string) []RouteEntry {
 
 		if goos == "linux" && !strings.HasPrefix(line, "Kernel") && !strings.HasPrefix(line, "Destination") {
 			fields := strings.Fields(line)
+			// Handle `route -n` fallback: Destination Gateway Genmask Flags Metric Ref Use Iface
+			if len(fields) >= 8 && net.ParseIP(fields[0]) != nil && net.ParseIP(fields[1]) != nil && net.ParseIP(fields[2]) != nil {
+				dest := fields[0] + " / " + fields[2]
+				if fields[0] == "0.0.0.0" && fields[2] == "0.0.0.0" {
+					dest = "default"
+				}
+				gw := fields[1]
+				if gw == "0.0.0.0" {
+					gw = "直連 (On-link)"
+				}
+				entries = append(entries, RouteEntry{
+					Destination: dest,
+					Gateway:     gw,
+					Interface:   fields[7],
+					Metric:      fields[4],
+					Raw:         line,
+				})
+				continue
+			}
 			if len(fields) >= 3 && (fields[0] == "default" || strings.Contains(fields[0], ".") || strings.Contains(fields[0], "/")) {
 				r := RouteEntry{Destination: fields[0], Raw: line}
 				for i := 1; i < len(fields)-1; i++ {
@@ -244,8 +263,9 @@ func GetLocalListeningPorts(ctx context.Context) ([]ListeningPort, error) {
 }
 
 var (
-	ssProcRegex = regexp.MustCompile(`users:\(\("([^"]+)"`)
-	addrPortRe  = regexp.MustCompile(`^(.+):(\d+)$`)
+	ssProcRegex   = regexp.MustCompile(`users:\(\("([^"]+)"`)
+	addrPortRe    = regexp.MustCompile(`^(.+):(\d+)$`)
+	macAddrPortRe = regexp.MustCompile(`^(\*|\d{1,3}(?:\.\d{1,3}){3}|[0-9a-fA-F:]+(?:%[^.\s]+)?)\.(\d+)$`)
 )
 
 // ParseListeningPorts parses `ss -tulnp` and `netstat` outputs into ListeningPort entries.
@@ -282,8 +302,11 @@ func ParseListeningPorts(output string) []ListeningPort {
 		var localAddr string
 		var portNum int
 		for _, f := range fields[1:] {
-			// Handle macOS dot notation like *.8080 or 127.0.0.1.5432
-			if m := addrPortRe.FindStringSubmatch(f); len(m) == 3 {
+			m := addrPortRe.FindStringSubmatch(f)
+			if len(m) != 3 {
+				m = macAddrPortRe.FindStringSubmatch(f)
+			}
+			if len(m) == 3 {
 				if p, err := strconv.Atoi(m[2]); err == nil && p > 0 && p <= 65535 {
 					localAddr = m[1]
 					portNum = p

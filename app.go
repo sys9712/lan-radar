@@ -50,9 +50,15 @@ func NewApp() *App {
 func (a *App) startup(ctx context.Context) {
 	a.ctx = ctx
 
+	var dbErr error
 	dbPath, err := store.DefaultDBPath()
-	if err == nil {
-		if st, err := store.Open(dbPath); err == nil {
+	if err != nil {
+		dbErr = err
+	} else {
+		st, openErr := store.Open(dbPath)
+		if openErr != nil {
+			dbErr = openErr
+		} else {
 			a.store = st
 			if cfg, err := st.LoadConfig(); err == nil {
 				a.config = cfg
@@ -69,6 +75,13 @@ func (a *App) startup(ctx context.Context) {
 
 	if a.store == nil {
 		a.config = model.DefaultScanConfig()
+		if dbErr != nil {
+			fmt.Fprintf(os.Stderr, "lan-radar: failed to open SQLite store: %v\n", dbErr)
+			go func(msg string) {
+				time.Sleep(1500 * time.Millisecond)
+				a.emitEvent("scan:error", "無法開啟本機資料庫（變更將不會永久保存）："+msg)
+			}(dbErr.Error())
+		}
 	}
 
 	// Auto-populate default CIDR from local active interface if unset.
@@ -136,6 +149,13 @@ func (a *App) emitEvent(name string, data interface{}) {
 	if a.ctx != nil {
 		runtime.EventsEmit(a.ctx, name, data)
 	}
+}
+
+func (a *App) opCtx() context.Context {
+	if a.ctx != nil {
+		return a.ctx
+	}
+	return context.Background()
 }
 
 // GetInterfaces returns active local IPv4 network interfaces.
@@ -208,12 +228,8 @@ func (a *App) GetSummary() model.DashboardSummary {
 
 	unread := 0
 	if a.store != nil {
-		if alerts, err := a.store.ListAlerts(200); err == nil {
-			for _, ev := range alerts {
-				if !ev.Read {
-					unread++
-				}
-			}
+		if count, err := a.store.CountUnreadAlerts(); err == nil {
+			unread = count
 		}
 	}
 
@@ -365,11 +381,21 @@ func (a *App) StartScan(cidr, portPreset, customPorts string) error {
 		a.mu.Unlock()
 
 		if a.store != nil {
+			var saveErr error
 			for _, id := range removedIDs {
-				_ = a.store.DeleteHost(id)
+				if err := a.store.DeleteHost(id); err != nil && saveErr == nil {
+					saveErr = err
+				}
 			}
-			_ = a.store.SaveHosts(merged)
-			_ = a.store.SaveAlerts(alerts)
+			if err := a.store.SaveHosts(merged); err != nil && saveErr == nil {
+				saveErr = err
+			}
+			if err := a.store.SaveAlerts(alerts); err != nil && saveErr == nil {
+				saveErr = err
+			}
+			if saveErr != nil {
+				a.emitEvent("scan:error", "儲存掃描結果失敗："+saveErr.Error())
+			}
 		}
 
 		a.emitEvent("hosts:updated", merged)
@@ -431,14 +457,18 @@ func (a *App) DeepScanHost(hostID, preset, customPorts string) (model.Host, erro
 		return model.Host{}, fmt.Errorf("找不到主機 %s", hostID)
 	}
 
-	pr, ports, err := a.engine.DeepScanHost(context.Background(), h.IP, preset, customPorts, timeoutMs)
+	pr, ports, err := a.engine.DeepScanHost(a.opCtx(), h.IP, preset, customPorts, timeoutMs)
 	if err != nil {
 		return model.Host{}, err
 	}
 
 	nowMs := model.NowUnixMs()
 	a.mu.Lock()
-	cur := a.hosts[hostID]
+	cur, ok := a.hosts[hostID]
+	if !ok {
+		a.mu.Unlock()
+		return model.Host{}, fmt.Errorf("主機 %s 已被移除", hostID)
+	}
 	cur.Online = pr.Alive
 	if pr.Alive {
 		cur.RTTMs = pr.AvgMs
@@ -467,7 +497,9 @@ func (a *App) DeepScanHost(hostID, preset, customPorts string) (model.Host, erro
 	a.mu.Unlock()
 
 	if a.store != nil {
-		_ = a.store.SaveHosts([]model.Host{cur})
+		if err := a.store.SaveHosts([]model.Host{cur}); err != nil {
+			return cur, err
+		}
 	}
 	a.emitEvent("hosts:updated", allHosts)
 	a.emitEvent("summary:updated", a.GetSummary())
@@ -552,7 +584,7 @@ func (a *App) RunTraceroute(hostID string) ([]model.TracerouteHop, error) {
 	if !ok {
 		return nil, fmt.Errorf("找不到主機 %s", hostID)
 	}
-	return scanner.RunTraceroute(context.Background(), h.IP)
+	return scanner.RunTraceroute(a.opCtx(), h.IP)
 }
 
 // TestWebhook sends a test alert message to the configured webhook URL.
@@ -772,7 +804,7 @@ func (a *App) GetWANHeartbeat() wan.Heartbeat {
 
 // RefreshWANHeartbeat immediately runs a WAN heartbeat check and emits wan:heartbeat.
 func (a *App) RefreshWANHeartbeat() wan.Heartbeat {
-	hb := wan.CheckHeartbeat(context.Background())
+	hb := wan.CheckHeartbeat(a.opCtx())
 	a.mu.Lock()
 	a.wanHeartbeat = hb
 	a.mu.Unlock()
@@ -782,7 +814,7 @@ func (a *App) RefreshWANHeartbeat() wan.Heartbeat {
 
 // GetWANInfo fetches public IP, ISP, and geographic location info.
 func (a *App) GetWANInfo() (wan.PublicIPInfo, error) {
-	return wan.GetPublicIPInfo(context.Background())
+	return wan.GetPublicIPInfo(a.opCtx())
 }
 
 // detectGatewayIP picks the most likely local LAN gateway IP from discovered hosts or CIDR.
@@ -812,7 +844,7 @@ func (a *App) detectGatewayIP() string {
 // RunWANHealthCheck runs a parallel 5-stage WAN & LAN gateway diagnostic and returns root-cause diagnosis.
 func (a *App) RunWANHealthCheck() wan.HealthCheckResult {
 	gw := a.detectGatewayIP()
-	return wan.RunHealthCheck(context.Background(), gw)
+	return wan.RunHealthCheck(a.opCtx(), gw)
 }
 
 // StartWANPing streams 1-second concurrent ping results for up to 5 targets via wan:ping_batch.
@@ -836,7 +868,7 @@ func (a *App) StartWANPing(targets []string) error {
 		return fmt.Errorf("請至少指定一個目標 IP 或網域")
 	}
 
-	pingCtx, cancel := context.WithCancel(context.Background())
+	pingCtx, cancel := context.WithCancel(a.opCtx())
 	a.mu.Lock()
 	a.wanPingCancel = cancel
 	a.mu.Unlock()
@@ -897,17 +929,17 @@ func (a *App) StopWANPing() {
 
 // RunWANTraceroute runs up to 30-hop traceroute with Reverse DNS against an external domain or IP.
 func (a *App) RunWANTraceroute(target string) ([]wan.TracerouteHop, error) {
-	return wan.RunExternalTraceroute(context.Background(), target)
+	return wan.RunExternalTraceroute(a.opCtx(), target)
 }
 
 // RunWANDNSLookup queries DNS records using the system resolver or specified DNS server.
 func (a *App) RunWANDNSLookup(domain, recordType, server string) wan.DNSResult {
-	return wan.LookupDNS(context.Background(), domain, recordType, server)
+	return wan.LookupDNS(a.opCtx(), domain, recordType, server)
 }
 
 // RunWANEndpointProbe checks TCP handshake, HTTP status/TTFB/title, and TLS certificate metadata.
 func (a *App) RunWANEndpointProbe(target string, port int) wan.ProbeResult {
-	return wan.ProbeEndpoint(context.Background(), target, port)
+	return wan.ProbeEndpoint(a.opCtx(), target, port)
 }
 
 // GetVLANs returns all user-configured VLAN profiles.
@@ -972,7 +1004,7 @@ func (a *App) DetectLocalVLANs() []toolbox.LocalVLANInterface {
 
 // TestVLANReachability tests connectivity and isolation against all configured VLAN profiles.
 func (a *App) TestVLANReachability() []toolbox.VLANReachability {
-	return toolbox.TestVLANReachability(context.Background(), a.GetVLANs())
+	return toolbox.TestVLANReachability(a.opCtx(), a.GetVLANs())
 }
 
 // GetLocalInterfacesDetail lists all local interfaces with IPv4/IPv6, MAC, MTU, and VLAN ID.
@@ -982,7 +1014,7 @@ func (a *App) GetLocalInterfacesDetail() []toolbox.InterfaceDetail {
 
 // GetRoutingTable returns the parsed OS IPv4 routing table.
 func (a *App) GetRoutingTable() ([]toolbox.RouteEntry, error) {
-	return toolbox.GetRoutingTable(context.Background())
+	return toolbox.GetRoutingTable(a.opCtx())
 }
 
 // GetARPTableEntries returns the parsed OS ARP cache enriched with OUI vendors.
@@ -992,7 +1024,7 @@ func (a *App) GetARPTableEntries() []toolbox.ARPEntry {
 
 // GetLocalListeningPorts lists local listening TCP/UDP ports and processes.
 func (a *App) GetLocalListeningPorts() ([]toolbox.ListeningPort, error) {
-	return toolbox.GetLocalListeningPorts(context.Background())
+	return toolbox.GetLocalListeningPorts(a.opCtx())
 }
 
 // CalculateSubnet calculates CIDR network, broadcast, mask, wildcard, and host count.
@@ -1007,18 +1039,18 @@ func (a *App) SplitSubnet(cidr string, newPrefix int) ([]toolbox.SubnetInfo, err
 
 // ProbePathMTU runs binary-search DF-bit ping to determine optimal Path MTU.
 func (a *App) ProbePathMTU(target string) toolbox.MTUResult {
-	return toolbox.ProbePathMTU(context.Background(), target)
+	return toolbox.ProbePathMTU(a.opCtx(), target)
 }
 
 // RunSpeedTest measures external download speed in Mbps.
 func (a *App) RunSpeedTest(sizeMB int) toolbox.SpeedTestResult {
-	return toolbox.RunDownloadSpeedTest(context.Background(), sizeMB)
+	return toolbox.RunDownloadSpeedTest(a.opCtx(), sizeMB)
 }
 
 // GenerateDiagnosticReport builds a complete Markdown troubleshooting report.
 func (a *App) GenerateDiagnosticReport() string {
 	return toolbox.GenerateDiagnosticReport(
-		context.Background(),
+		a.opCtx(),
 		a.GetHosts(),
 		a.GetAlerts(),
 		a.GetVLANs(),

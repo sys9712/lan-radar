@@ -10,9 +10,6 @@ import (
 	"net"
 	"net/http"
 	"net/url"
-	"os/exec"
-	"regexp"
-	"runtime"
 	"strconv"
 	"strings"
 	"sync"
@@ -331,29 +328,9 @@ func RunExternalTraceroute(ctx context.Context, target string) ([]TracerouteHop,
 		resolvedIP = ips[0].String()
 	}
 
-	cmdCtx, cancel := context.WithTimeout(ctx, 35*time.Second)
-	defer cancel()
-
-	var cmd *exec.Cmd
-	switch runtime.GOOS {
-	case "windows":
-		cmd = exec.CommandContext(cmdCtx, "tracert", "-d", "-h", "30", "-w", "900", resolvedIP)
-	case "darwin":
-		cmd = exec.CommandContext(cmdCtx, "traceroute", "-n", "-m", "30", "-w", "1", "-q", "1", resolvedIP)
-	default:
-		if path, err := exec.LookPath("traceroute"); err == nil {
-			cmd = exec.CommandContext(cmdCtx, path, "-n", "-m", "30", "-w", "1", "-q", "1", resolvedIP)
-		} else if path, err := exec.LookPath("tracepath"); err == nil {
-			cmd = exec.CommandContext(cmdCtx, path, "-n", "-m", "30", resolvedIP)
-		} else {
-			return nil, fmt.Errorf("系統未安裝 traceroute 或 tracepath")
-		}
-	}
-
-	out, err := cmd.CombinedOutput()
-	rawHops := scanner.ParseTracerouteOutput(string(out))
-	if len(rawHops) == 0 && err != nil {
-		return nil, fmt.Errorf("Traceroute 執行失敗: %w", err)
+	rawHops, err := scanner.RunTracerouteWithMaxHops(ctx, resolvedIP, 30, 35*time.Second)
+	if err != nil {
+		return nil, err
 	}
 
 	hops := make([]TracerouteHop, len(rawHops))
@@ -478,8 +455,6 @@ func LookupDNS(ctx context.Context, domain, recordType, dnsServer string) DNSRes
 	return res
 }
 
-var titleRe = regexp.MustCompile(`(?is)<title[^>]*>(.*?)</title>`)
-
 // ProbeEndpoint tests TCP handshake latency, HTTP status/TTFB/title, and TLS certificate metadata.
 func ProbeEndpoint(ctx context.Context, rawTarget string, port int) ProbeResult {
 	t := strings.TrimSpace(rawTarget)
@@ -556,6 +531,7 @@ func ProbeEndpoint(ctx context.Context, rawTarget string, port int) ProbeResult 
 		tr := &http.Transport{
 			TLSClientConfig: &tls.Config{InsecureSkipVerify: true},
 		}
+		defer tr.CloseIdleConnections()
 		client := &http.Client{
 			Transport: tr,
 			Timeout:   6 * time.Second,
@@ -591,13 +567,7 @@ func ProbeEndpoint(ctx context.Context, rawTarget string, port int) ProbeResult 
 				}
 
 				bodyBytes, _ := io.ReadAll(io.LimitReader(resp.Body, 16384))
-				if m := titleRe.FindStringSubmatch(string(bodyBytes)); len(m) >= 2 {
-					title := strings.Join(strings.Fields(m[1]), " ")
-					if len(title) > 72 {
-						title = title[:72] + "..."
-					}
-					res.HTTPTitle = title
-				}
+				res.HTTPTitle = scanner.ExtractHTMLTitle(string(bodyBytes))
 			}
 		}
 	}

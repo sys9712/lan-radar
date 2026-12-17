@@ -119,24 +119,24 @@ func ParseTargetIPs(target string) ([]string, error) {
 		if ones == 32 {
 			return []string{ip4.String()}, nil
 		}
-		hostCount := (1 << (32 - ones)) - 2
+		hostCount := (uint64(1) << uint(32-ones)) - 2
 		if ones == 31 {
 			hostCount = 2
 		}
 		if hostCount > MaxScanHosts {
 			return nil, fmt.Errorf("subnet %q has %d hosts (max supported per scan is %d; use /22 or smaller)", t, hostCount, MaxScanHosts)
 		}
-		start := binary.BigEndian.Uint32(ipNet.IP.To4())
-		ips := make([]string, 0, hostCount)
+		start := uint64(binary.BigEndian.Uint32(ipNet.IP.To4()))
+		ips := make([]string, 0, int(hostCount))
 		first := start + 1
-		last := start + uint32(1<<(32-ones)) - 2
+		last := start + (uint64(1) << uint(32-ones)) - 2
 		if ones == 31 {
 			first = start
 			last = start + 1
 		}
 		for curr := first; curr <= last; curr++ {
 			b := make([]byte, 4)
-			binary.BigEndian.PutUint32(b, curr)
+			binary.BigEndian.PutUint32(b, uint32(curr))
 			ips = append(ips, net.IP(b).String())
 		}
 		return ips, nil
@@ -162,19 +162,19 @@ func ParseTargetIPs(target string) ([]string, error) {
 		if endIP == nil {
 			return nil, fmt.Errorf("invalid end IP in range %q", t)
 		}
-		startNum := binary.BigEndian.Uint32(startIP)
-		endNum := binary.BigEndian.Uint32(endIP)
+		startNum := uint64(binary.BigEndian.Uint32(startIP))
+		endNum := uint64(binary.BigEndian.Uint32(endIP))
 		if endNum < startNum {
 			return nil, fmt.Errorf("end IP must be >= start IP in %q", t)
 		}
-		count := int(endNum - startNum + 1)
+		count := endNum - startNum + 1
 		if count > MaxScanHosts {
 			return nil, fmt.Errorf("range %q contains %d IPs (max %d)", t, count, MaxScanHosts)
 		}
-		ips := make([]string, 0, count)
+		ips := make([]string, 0, int(count))
 		for curr := startNum; curr <= endNum; curr++ {
 			b := make([]byte, 4)
-			binary.BigEndian.PutUint32(b, curr)
+			binary.BigEndian.PutUint32(b, uint32(curr))
 			ips = append(ips, net.IP(b).String())
 		}
 		return ips, nil

@@ -31,6 +31,10 @@ var (
 
 // PingHost runs the zero-privilege OS ping utility with `count` probes and parses RTT + loss.
 func PingHost(ctx context.Context, ip string, count int, timeout time.Duration) PingResult {
+	ip = strings.TrimSpace(ip)
+	if ip == "" || strings.HasPrefix(ip, "-") || strings.ContainsAny(ip, " \t\r\n") {
+		return PingResult{Alive: false, LossPct: 100}
+	}
 	if count <= 0 {
 		count = 2
 	}

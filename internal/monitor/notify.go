@@ -19,7 +19,7 @@ func NotifyDesktop(title, message string) {
 			_ = exec.Command("osascript", "-e", script).Run()
 		case "linux":
 			if path, err := exec.LookPath("notify-send"); err == nil {
-				_ = exec.Command(path, "-a", "LAN Radar", safeTitle, safeMsg).Run()
+				_ = exec.Command(path, "-a", "LAN Radar", "--", safeTitle, safeMsg).Run()
 			}
 		case "windows":
 			ps := fmt.Sprintf(

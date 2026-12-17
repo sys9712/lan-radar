@@ -83,4 +83,11 @@ func TestParsePingOutput(t *testing.T) {
 	if !resWin.Alive || resWin.AvgMs != 1.25 || resWin.LossPct != 0 {
 		t.Fatalf("unexpected windows zh-TW ping parse: %+v", resWin)
 	}
+
+	if r := PingHost(context.Background(), "-f", 1, 200*time.Millisecond); r.Alive {
+		t.Fatalf("expected leading-dash target to be rejected")
+	}
+	if r := PingHost(context.Background(), "1.1.1.1 -s 65000", 1, 200*time.Millisecond); r.Alive {
+		t.Fatalf("expected whitespace target to be rejected")
+	}
 }

@@ -49,6 +49,26 @@ udp   UNCONN 0      0      0.0.0.0:5353       0.0.0.0:*         users:(("avahi",
 	if len(ports) != 3 || ports[0].Port != 22 || ports[0].Process != "sshd" || ports[2].Port != 8080 {
 		t.Fatalf("unexpected listening ports: %+v", ports)
 	}
+
+	// macOS netstat -anv dot notation
+	macOut := `Active Internet connections (including servers)
+Proto Recv-Q Send-Q  Local Address          Foreign Address        (state)
+tcp4       0      0  *.8080                 *.*                    LISTEN
+tcp4       0      0  127.0.0.1.5432         *.*                    LISTEN`
+	macPorts := ParseListeningPorts(macOut)
+	if len(macPorts) != 2 || macPorts[0].Port != 5432 || macPorts[0].LocalAddr != "127.0.0.1" || macPorts[1].Port != 8080 || macPorts[1].LocalAddr != "*" {
+		t.Fatalf("unexpected macOS listening ports: %+v", macPorts)
+	}
+
+	// Linux route -n fallback
+	routeNOut := `Kernel IP routing table
+Destination     Gateway         Genmask         Flags Metric Ref    Use Iface
+0.0.0.0         192.168.1.1     0.0.0.0         UG    100    0        0 eth0
+192.168.1.0     0.0.0.0         255.255.255.0   U     100    0        0 eth0`
+	rnRoutes := ParseRoutingTable(routeNOut, "linux")
+	if len(rnRoutes) != 2 || rnRoutes[0].Destination != "default" || rnRoutes[0].Gateway != "192.168.1.1" || rnRoutes[0].Interface != "eth0" || rnRoutes[1].Gateway != "直連 (On-link)" {
+		t.Fatalf("unexpected linux route -n parse: %+v", rnRoutes)
+	}
 }
 
 func TestDownloadSpeedTestMockAndReport(t *testing.T) {

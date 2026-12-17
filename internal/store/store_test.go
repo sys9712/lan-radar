@@ -49,4 +49,21 @@ func TestStorePersistenceAndExport(t *testing.T) {
 	if err != nil || !strings.Contains(csvOut, "Main NAS") || !strings.Contains(csvOut, "Trusted") || !strings.Contains(csvOut, "nas") {
 		t.Fatalf("ExportCSV unexpected: %v %s", err, csvOut)
 	}
+
+	alerts := []model.AlertEvent{
+		{ID: "a1", Type: model.AlertNewDevice, HostID: "h1", IP: "192.168.1.10", Title: "t1", Message: "m1", Timestamp: 1000},
+		{ID: "a2", Type: model.AlertHostOffline, HostID: "h1", IP: "192.168.1.10", Title: "t2", Message: "m2", Timestamp: 2000},
+	}
+	if err := st.SaveAlerts(alerts); err != nil {
+		t.Fatalf("SaveAlerts failed: %v", err)
+	}
+	if n, err := st.CountUnreadAlerts(); err != nil || n != 2 {
+		t.Fatalf("expected 2 unread alerts, got %d (%v)", n, err)
+	}
+	if err := st.MarkAlertRead("a1"); err != nil {
+		t.Fatalf("MarkAlertRead failed: %v", err)
+	}
+	if n, err := st.CountUnreadAlerts(); err != nil || n != 1 {
+		t.Fatalf("expected 1 unread alert, got %d (%v)", n, err)
+	}
 }

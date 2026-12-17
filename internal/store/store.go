@@ -404,6 +404,15 @@ func (s *Store) ListAlerts(limit int) ([]model.AlertEvent, error) {
 	return alerts, rows.Err()
 }
 
+// CountUnreadAlerts returns the total count of unread alerts in SQLite.
+func (s *Store) CountUnreadAlerts() (int, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var count int
+	err := s.db.QueryRow(`SELECT COUNT(*) FROM alerts WHERE is_read = 0`).Scan(&count)
+	return count, err
+}
+
 // MarkAlertRead marks a single alert as read.
 func (s *Store) MarkAlertRead(alertID string) error {
 	s.mu.Lock()

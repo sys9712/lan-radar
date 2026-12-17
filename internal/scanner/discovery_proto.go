@@ -109,10 +109,7 @@ func parseSSDPResponse(raw string) (server, st string) {
 			st = strings.TrimSpace(line[len("st:"):])
 		}
 	}
-	if len(server) > 64 {
-		server = server[:64]
-	}
-	return server, st
+	return truncateRunes(server, 64), st
 }
 
 func discoverMDNS(ctx context.Context, duration time.Duration, onFound func(ip, hostname, info string)) {

@@ -310,7 +310,8 @@ func isHTTPSPort(port int) bool {
 
 var htmlTitleRegex = regexp.MustCompile(`(?is)<title[^>]*>(.*?)</title>`)
 
-func extractHTMLTitle(body string) string {
+// ExtractHTMLTitle extracts and sanitizes the HTML <title> tag with UTF-8 safe truncation.
+func ExtractHTMLTitle(body string) string {
 	m := htmlTitleRegex.FindStringSubmatch(body)
 	if len(m) < 2 {
 		return ""
@@ -318,10 +319,7 @@ func extractHTMLTitle(body string) string {
 	title := strings.Join(strings.Fields(m[1]), " ")
 	title = strings.ReplaceAll(title, "&amp;", "&")
 	title = strings.ReplaceAll(title, "&nbsp;", " ")
-	if len(title) > 72 {
-		title = title[:72] + "..."
-	}
-	return sanitizeBanner(title)
+	return truncateRunes(sanitizeBanner(title), 72)
 }
 
 func grabHTTPBannerAndTitle(conn net.Conn, ip string, timeout time.Duration) (banner, title string) {
@@ -355,7 +353,7 @@ func grabHTTPBannerAndTitle(conn net.Conn, ip string, timeout time.Duration) (ba
 		}
 	}
 
-	title = extractHTMLTitle(text)
+	title = ExtractHTMLTitle(text)
 	if serverHdr != "" {
 		banner = sanitizeBanner(serverHdr)
 	} else if statusLine != "" {
@@ -418,11 +416,15 @@ func sanitizeBanner(raw string) string {
 			b.WriteRune(r)
 		}
 	}
-	out := strings.TrimSpace(b.String())
-	if len(out) > 84 {
-		out = out[:84] + "..."
+	return truncateRunes(strings.TrimSpace(b.String()), 84)
+}
+
+func truncateRunes(s string, max int) string {
+	runes := []rune(s)
+	if len(runes) <= max {
+		return s
 	}
-	return out
+	return string(runes[:max]) + "..."
 }
 
 func inferServiceFromBanner(banner string) string {

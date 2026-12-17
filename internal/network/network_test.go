@@ -27,6 +27,16 @@ func TestParseTargetIPs(t *testing.T) {
 	if _, err := ParseTargetIPs("10.0.0.0/16"); err == nil {
 		t.Fatalf("expected /16 to exceed MaxScanHosts guard")
 	}
+
+	// Regression: uint32 overflow at 255.255.255.255 must not loop infinitely.
+	maxCIDR, err := ParseTargetIPs("255.255.255.254/31")
+	if err != nil || len(maxCIDR) != 2 || maxCIDR[1] != "255.255.255.255" {
+		t.Fatalf("unexpected max /31 result: %v %v", maxCIDR, err)
+	}
+	maxRange, err := ParseTargetIPs("255.255.255.254-255.255.255.255")
+	if err != nil || len(maxRange) != 2 || maxRange[1] != "255.255.255.255" {
+		t.Fatalf("unexpected max range result: %v %v", maxRange, err)
+	}
 }
 
 func TestParseARPOutput(t *testing.T) {

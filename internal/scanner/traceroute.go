@@ -17,24 +17,37 @@ import (
 
 // RunTraceroute executes a zero-privilege cross-platform traceroute (max 15 hops) to ip.
 func RunTraceroute(ctx context.Context, ip string) ([]model.TracerouteHop, error) {
-	if net.ParseIP(strings.TrimSpace(ip)) == nil {
+	return RunTracerouteWithMaxHops(ctx, ip, 15, 18*time.Second)
+}
+
+// RunTracerouteWithMaxHops executes a zero-privilege cross-platform traceroute with a configurable hop limit.
+func RunTracerouteWithMaxHops(ctx context.Context, ip string, maxHops int, timeout time.Duration) ([]model.TracerouteHop, error) {
+	ip = strings.TrimSpace(ip)
+	if net.ParseIP(ip) == nil {
 		return nil, fmt.Errorf("無效的 IP 位址: %q", ip)
 	}
+	if maxHops <= 0 {
+		maxHops = 15
+	}
+	if timeout <= 0 {
+		timeout = 18 * time.Second
+	}
+	hopsStr := strconv.Itoa(maxHops)
 
-	cmdCtx, cancel := context.WithTimeout(ctx, 18*time.Second)
+	cmdCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 
 	var cmd *exec.Cmd
 	switch runtime.GOOS {
 	case "windows":
-		cmd = exec.CommandContext(cmdCtx, "tracert", "-d", "-h", "15", "-w", "800", ip)
+		cmd = exec.CommandContext(cmdCtx, "tracert", "-d", "-h", hopsStr, "-w", "900", ip)
 	case "darwin":
-		cmd = exec.CommandContext(cmdCtx, "traceroute", "-n", "-m", "15", "-w", "1", "-q", "1", ip)
+		cmd = exec.CommandContext(cmdCtx, "traceroute", "-n", "-m", hopsStr, "-w", "1", "-q", "1", ip)
 	default:
 		if path, err := exec.LookPath("traceroute"); err == nil {
-			cmd = exec.CommandContext(cmdCtx, path, "-n", "-m", "15", "-w", "1", "-q", "1", ip)
+			cmd = exec.CommandContext(cmdCtx, path, "-n", "-m", hopsStr, "-w", "1", "-q", "1", ip)
 		} else if path, err := exec.LookPath("tracepath"); err == nil {
-			cmd = exec.CommandContext(cmdCtx, path, "-n", "-m", "15", ip)
+			cmd = exec.CommandContext(cmdCtx, path, "-n", "-m", hopsStr, ip)
 		} else {
 			return nil, fmt.Errorf("系統未安裝 traceroute 或 tracepath 工具")
 		}
