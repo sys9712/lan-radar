@@ -109,6 +109,9 @@ export interface ScanConfig {
   concurrency: number;
   timeoutMs: number;
   autoIntervalMin: number;
+  scanOnStartup: boolean;
+  closeToBackground: boolean;
+  launchAtLogin: boolean;
   enableOsNotify: boolean;
   notifyNewDevice: boolean;
   notifyOffline: boolean;

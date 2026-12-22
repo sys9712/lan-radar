@@ -67,3 +67,48 @@ func TestStorePersistenceAndExport(t *testing.T) {
 		t.Fatalf("expected 1 unread alert, got %d (%v)", n, err)
 	}
 }
+
+func TestWindowStateAndConfigDefaults(t *testing.T) {
+	dbPath := filepath.Join(t.TempDir(), "test.db")
+	st, err := Open(dbPath)
+	if err != nil {
+		t.Fatalf("failed to open store: %v", err)
+	}
+	defer st.Close()
+
+	if _, found, err := st.LoadWindowState(); err != nil || found {
+		t.Fatalf("expected no initial window state, got found=%v err=%v", found, err)
+	}
+	want := model.WindowState{Width: 1400, Height: 900, X: 120, Y: 80, HasPos: true, Maximised: false}
+	if err := st.SaveWindowState(want); err != nil {
+		t.Fatalf("SaveWindowState failed: %v", err)
+	}
+	got, found, err := st.LoadWindowState()
+	if err != nil || !found || got != want {
+		t.Fatalf("LoadWindowState mismatch: got=%+v found=%v err=%v want=%+v", got, found, err, want)
+	}
+
+	// Simulate legacy saved config without scanOnStartup field.
+	if _, err := st.db.Exec(`INSERT INTO settings (key, value) VALUES ('scan_config', '{"cidr":"10.0.0.0/24","concurrency":32}')`); err != nil {
+		t.Fatalf("insert legacy config failed: %v", err)
+	}
+	cfg, err := st.LoadConfig()
+	if err != nil {
+		t.Fatalf("LoadConfig failed: %v", err)
+	}
+	if !cfg.ScanOnStartup {
+		t.Fatalf("expected legacy config to default ScanOnStartup=true, got false")
+	}
+	if cfg.CIDR != "10.0.0.0/24" || cfg.Concurrency != 32 {
+		t.Fatalf("legacy config fields lost: %+v", cfg)
+	}
+
+	cfg.ScanOnStartup = false
+	if err := st.SaveConfig(cfg); err != nil {
+		t.Fatalf("SaveConfig failed: %v", err)
+	}
+	cfg2, err := st.LoadConfig()
+	if err != nil || cfg2.ScanOnStartup {
+		t.Fatalf("expected ScanOnStartup=false to persist, got %+v err=%v", cfg2, err)
+	}
+}

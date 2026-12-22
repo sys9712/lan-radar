@@ -11,6 +11,7 @@ import {
   Save,
   ShieldAlert,
   ShieldCheck,
+  Sparkles,
   Terminal,
   Trash2,
   X,
@@ -22,6 +23,7 @@ import {
   getEffectiveDeviceType,
   getWebPortUrl,
 } from '../lib/deviceTypes';
+import { suggestDeviceName } from '../lib/suggestName';
 import { CustomSelect, type SelectOption } from './CustomSelect';
 import { Sparkline } from './Sparkline';
 
@@ -612,6 +614,31 @@ export function HostDrawer({
               onChange={(e) => setCustomName(e.target.value)}
               placeholder="例如：財務部 NAS、主路由器"
             />
+            {(() => {
+              const suggestion = suggestDeviceName(host);
+              if (!suggestion || customName.trim() === suggestion.name) return null;
+              return (
+                <div className="name-suggestion-bar">
+                  <Sparkles size={12} style={{ color: 'var(--accent-primary)', flexShrink: 0 }} />
+                  <span
+                    className="name-suggestion-text"
+                    title={`建議：${suggestion.name}（來源：${suggestion.sourceLabel}）`}
+                  >
+                    建議：{suggestion.name}（{suggestion.sourceLabel}）
+                  </span>
+                  <button
+                    type="button"
+                    className="btn btn-sm"
+                    onClick={() => {
+                      setCustomName(suggestion.name);
+                      void onSaveMeta(host.id, suggestion.name, note, customDeviceType, trusted, pinned);
+                    }}
+                  >
+                    採用建議
+                  </button>
+                </div>
+              );
+            })()}
           </div>
 
           <div className="field-row">

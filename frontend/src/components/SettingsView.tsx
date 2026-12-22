@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Download, Save, Send } from 'lucide-react';
+import { Download, Power, Save, Send } from 'lucide-react';
 import type { ScanConfig } from '../types/lan';
 
 interface SettingsViewProps {
@@ -7,6 +7,7 @@ interface SettingsViewProps {
   onSaveConfig: (cfg: ScanConfig) => Promise<void>;
   onTestWebhook: (url: string) => Promise<void>;
   onExport: (format: 'csv' | 'json') => Promise<void>;
+  onQuitApp: () => Promise<void>;
 }
 
 export function SettingsView({
@@ -14,6 +15,7 @@ export function SettingsView({
   onSaveConfig,
   onTestWebhook,
   onExport,
+  onQuitApp,
 }: SettingsViewProps) {
   const [draft, setDraft] = useState<ScanConfig>(config);
   const [saving, setSaving] = useState(false);
@@ -63,6 +65,51 @@ export function SettingsView({
       </div>
 
       <div className="settings-grid">
+        <section className="settings-panel">
+          <div style={{ fontWeight: 600, fontSize: '14px' }}>日常體驗與視窗行為</div>
+
+          <label className="toggle-row">
+            <span>開啟程式時自動掃描內網一次</span>
+            <input
+              type="checkbox"
+              checked={draft.scanOnStartup}
+              onChange={(e) => setDraft({ ...draft, scanOnStartup: e.target.checked })}
+            />
+          </label>
+
+          <label className="toggle-row">
+            <span>關閉視窗時最小化並繼續背景監控（不結束程式）</span>
+            <input
+              type="checkbox"
+              checked={draft.closeToBackground}
+              onChange={(e) => setDraft({ ...draft, closeToBackground: e.target.checked })}
+            />
+          </label>
+
+          <label className="toggle-row">
+            <span>隨作業系統開機自動啟動</span>
+            <input
+              type="checkbox"
+              checked={draft.launchAtLogin}
+              onChange={(e) => setDraft({ ...draft, launchAtLogin: e.target.checked })}
+            />
+          </label>
+
+          <p style={{ margin: 0, fontSize: '12px', color: 'var(--text-secondary)', lineHeight: 1.5 }}>
+            提示：開啟背景監控後，關閉視窗會最小化至工作列 / Dock 並維持定時掃描（完整系統列圖示待升級 Wails v3）。若需完全關閉，請使用下方按鈕。
+          </p>
+          <div>
+            <button
+              type="button"
+              className="btn btn-sm btn-danger"
+              onClick={() => void onQuitApp()}
+            >
+              <Power size={13} />
+              完全結束程式
+            </button>
+          </div>
+        </section>
+
         <section className="settings-panel">
           <div style={{ fontWeight: 600, fontSize: '14px' }}>掃描引擎參數</div>
 

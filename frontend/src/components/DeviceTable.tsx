@@ -1,4 +1,4 @@
-import { useMemo, useState, type CSSProperties, type RefObject } from 'react';
+import { useEffect, useMemo, useRef, useState, type CSSProperties, type RefObject } from 'react';
 import {
   ArrowDown,
   ArrowUp,
@@ -9,23 +9,34 @@ import {
   ShieldCheck,
   Trash2,
 } from 'lucide-react';
-import type { DeviceType, Host, VLANProfile } from '../types/lan';
+import type { AlertEvent, DeviceType, Host, VLANProfile } from '../types/lan';
 import {
   DEVICE_TYPE_META,
   DEVICE_TYPE_OPTIONS,
   getEffectiveDeviceType,
 } from '../lib/deviceTypes';
+import { scoreHostMatch } from '../lib/fuzzyMatch';
 import { buildSharedMACGroups, normalizeMACKey } from '../lib/macGroups';
+import { suggestDeviceName, type NameSuggestion } from '../lib/suggestName';
+import { loadUIPrefs, patchUIPrefs } from '../lib/uiPrefs';
 import { findMatchingVLAN } from '../lib/vlanMatch';
 import { CustomSelect, type SelectOption } from './CustomSelect';
 import { Sparkline } from './Sparkline';
 
-export type DeviceFilter = 'all' | 'online' | 'offline' | 'ports' | 'untrusted' | 'pinned';
-type SortKey = 'status' | 'type' | 'ip' | 'name' | 'rtt' | 'uptime' | 'ports' | 'lastSeen';
-type SortDir = 'asc' | 'desc';
+export type DeviceFilter =
+  | 'all'
+  | 'online'
+  | 'offline'
+  | 'pinned'
+  | 'recent'
+  | 'ports'
+  | 'untrusted';
+export type SortKey = 'status' | 'type' | 'ip' | 'name' | 'rtt' | 'uptime' | 'ports' | 'lastSeen';
+export type SortDir = 'asc' | 'desc';
 
 interface DeviceTableProps {
   hosts: Host[];
+  alerts: AlertEvent[];
   vlans: VLANProfile[];
   cidr: string;
   selectedHostId: string | null;
@@ -40,6 +51,7 @@ interface DeviceTableProps {
   onTypeFilterChange: (t: 'all' | DeviceType) => void;
   onToggleSubnetOnly: () => void;
   onSelectHost: (hostId: string) => void;
+  onOpenHost: (hostId: string) => void;
   onTogglePin: (hostId: string) => void;
   onStartScan: () => void;
   onTrustAll: () => void;
@@ -89,6 +101,7 @@ function extractSubnetPrefix(cidr: string): string {
 
 export function DeviceTable({
   hosts,
+  alerts,
   vlans,
   cidr,
   selectedHostId,
@@ -103,14 +116,21 @@ export function DeviceTable({
   onTypeFilterChange,
   onToggleSubnetOnly,
   onSelectHost,
+  onOpenHost,
   onTogglePin,
   onStartScan,
   onTrustAll,
   onClearOffline,
 }: DeviceTableProps) {
-  const [sortKey, setSortKey] = useState<SortKey>('ip');
-  const [sortDir, setSortDir] = useState<SortDir>('asc');
+  const initialPrefsRef = useRef<ReturnType<typeof loadUIPrefs> | null>(null);
+  if (!initialPrefsRef.current) {
+    initialPrefsRef.current = loadUIPrefs();
+  }
+  const [sortKey, setSortKey] = useState<SortKey>(initialPrefsRef.current.sortKey);
+  const [sortDir, setSortDir] = useState<SortDir>(initialPrefsRef.current.sortDir);
   const [vlanFilter, setVlanFilter] = useState<string>('all');
+  const [focusedHostId, setFocusedHostId] = useState<string | null>(null);
+  const tbodyRef = useRef<HTMLTableSectionElement | null>(null);
 
   const subnetPrefix = useMemo(() => extractSubnetPrefix(cidr), [cidr]);
   const sharedMACGroups = useMemo(() => buildSharedMACGroups(hosts), [hosts]);
@@ -122,6 +142,26 @@ export function DeviceTable({
     ],
     [vlans]
   );
+
+  const recentChangedIds = useMemo(() => {
+    const cutoff = Date.now() - 86_400_000;
+    const ids = new Set<string>();
+    for (const h of hosts) {
+      if (h.firstSeen >= cutoff) ids.add(h.id);
+    }
+    for (const a of alerts) {
+      if (a.timestamp >= cutoff && a.hostId) ids.add(a.hostId);
+    }
+    return ids;
+  }, [hosts, alerts]);
+
+  const suggestions = useMemo(() => {
+    const map = new Map<string, NameSuggestion | null>();
+    for (const h of hosts) {
+      map.set(h.id, suggestDeviceName(h));
+    }
+    return map;
+  }, [hosts]);
 
   const scopedHosts = useMemo(() => {
     let list = hosts;
@@ -138,51 +178,72 @@ export function DeviceTable({
     all: scopedHosts.length,
     online: scopedHosts.filter((h) => h.online).length,
     offline: scopedHosts.filter((h) => !h.online).length,
+    pinned: scopedHosts.filter((h) => h.pinned).length,
+    recent: scopedHosts.filter((h) => recentChangedIds.has(h.id)).length,
     ports: scopedHosts.filter((h) => h.online && h.ports.length > 0).length,
     untrusted: scopedHosts.filter((h) => !h.trusted).length,
-    pinned: scopedHosts.filter((h) => h.pinned).length,
     removableOffline: scopedHosts.filter((h) => !h.online && !h.pinned).length,
   };
 
   const handleSort = (key: SortKey) => {
+    let nextKey = key;
+    let nextDir: SortDir;
     if (sortKey === key) {
-      setSortDir((d) => (d === 'asc' ? 'desc' : 'asc'));
+      nextDir = sortDir === 'asc' ? 'desc' : 'asc';
     } else {
-      setSortKey(key);
-      setSortDir(key === 'rtt' || key === 'ports' || key === 'lastSeen' ? 'desc' : 'asc');
+      nextKey = key;
+      nextDir = key === 'rtt' || key === 'ports' || key === 'lastSeen' ? 'desc' : 'asc';
     }
+    setSortKey(nextKey);
+    setSortDir(nextDir);
+    patchUIPrefs({ sortKey: nextKey, sortDir: nextDir });
   };
 
   const q = searchQuery.trim().toLowerCase();
   const filteredAndSorted = useMemo(() => {
-    const filtered = scopedHosts.filter((h) => {
+    const entries: Array<{ host: Host; score: number; tier: number }> = [];
+    for (const h of scopedHosts) {
       const effType = getEffectiveDeviceType(h);
-      if (filter === 'online' && !h.online) return false;
-      if (filter === 'offline' && h.online) return false;
-      if (filter === 'ports' && (!h.online || h.ports.length === 0)) return false;
-      if (filter === 'untrusted' && h.trusted) return false;
-      if (filter === 'pinned' && !h.pinned) return false;
-      if (typeFilter !== 'all' && effType !== typeFilter) return false;
-      if (!q) return true;
-      const portStr = h.ports
-        .map((p) => `${p.port} ${p.service} ${p.httpTitle ?? ''} ${p.tlsCn ?? ''}`)
-        .join(' ')
-        .toLowerCase();
-      return (
-        h.ip.toLowerCase().includes(q) ||
-        h.mac.toLowerCase().includes(q) ||
-        h.hostname.toLowerCase().includes(q) ||
-        h.customName.toLowerCase().includes(q) ||
-        h.vendor.toLowerCase().includes(q) ||
-        h.note.toLowerCase().includes(q) ||
-        h.discoveryInfo.toLowerCase().includes(q) ||
-        DEVICE_TYPE_META[effType].label.toLowerCase().includes(q) ||
-        portStr.includes(q)
-      );
-    });
+      if (filter === 'online' && !h.online) continue;
+      if (filter === 'offline' && h.online) continue;
+      if (filter === 'ports' && (!h.online || h.ports.length === 0)) continue;
+      if (filter === 'untrusted' && h.trusted) continue;
+      if (filter === 'pinned' && !h.pinned) continue;
+      if (filter === 'recent' && !recentChangedIds.has(h.id)) continue;
+      if (typeFilter !== 'all' && effType !== typeFilter) continue;
+
+      if (!q) {
+        entries.push({ host: h, score: 1, tier: 4 });
+        continue;
+      }
+
+      const fields = [
+        h.customName,
+        suggestions.get(h.id)?.name ?? '',
+        h.hostname,
+        h.ip,
+        h.mac,
+        h.vendor,
+        h.note,
+        h.discoveryInfo,
+        DEVICE_TYPE_META[effType].label,
+        ...h.ports.map((p) => `${p.port} ${p.service} ${p.httpTitle ?? ''} ${p.tlsCn ?? ''}`),
+      ];
+      const match = scoreHostMatch(fields, q);
+      if (match.tier > 0) {
+        entries.push({ host: h, score: match.score, tier: match.tier });
+      }
+    }
 
     const dir = sortDir === 'asc' ? 1 : -1;
-    return [...filtered].sort((a, b) => {
+    entries.sort((ea, eb) => {
+      if (q) {
+        if (ea.tier !== eb.tier) return eb.tier - ea.tier;
+        if (ea.tier === 1 && ea.score !== eb.score) return eb.score - ea.score;
+      }
+      const a = ea.host;
+      const b = eb.host;
+
       // Pinned hosts always stay at top
       if (a.pinned !== b.pinned) return a.pinned ? -1 : 1;
 
@@ -197,8 +258,8 @@ export function DeviceTable({
           }
           return (ipToNum(a.ip) - ipToNum(b.ip)) * dir;
         case 'name': {
-          const na = (a.customName || a.hostname || a.ip).toLowerCase();
-          const nb = (b.customName || b.hostname || b.ip).toLowerCase();
+          const na = (a.customName || suggestions.get(a.id)?.name || a.hostname || a.ip).toLowerCase();
+          const nb = (b.customName || suggestions.get(b.id)?.name || b.hostname || b.ip).toLowerCase();
           return na.localeCompare(nb) * dir;
         }
         case 'rtt': {
@@ -216,7 +277,74 @@ export function DeviceTable({
           return 0;
       }
     });
-  }, [scopedHosts, filter, typeFilter, q, sortKey, sortDir]);
+
+    return entries.map((e) => e.host);
+  }, [scopedHosts, filter, typeFilter, q, sortKey, sortDir, recentChangedIds, suggestions]);
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.defaultPrevented) return;
+      if (document.querySelector('.custom-select-menu')) return;
+
+      const active = document.activeElement;
+      const inOtherInput =
+        active?.tagName === 'TEXTAREA' ||
+        active?.tagName === 'SELECT' ||
+        (active?.tagName === 'INPUT' && active !== searchInputRef.current);
+      if (inOtherInput) return;
+
+      if (e.key === 'Escape') {
+        if (!selectedHostId && !searchQuery && focusedHostId && active !== searchInputRef.current) {
+          setFocusedHostId(null);
+        }
+        return;
+      }
+
+      if ((e.key === 'ArrowDown' || e.key === 'ArrowUp') && filteredAndSorted.length > 0) {
+        e.preventDefault();
+        const curId = focusedHostId ?? selectedHostId;
+        const idx = filteredAndSorted.findIndex((h) => h.id === curId);
+        const nextIdx =
+          e.key === 'ArrowDown'
+            ? idx < 0
+              ? 0
+              : Math.min(filteredAndSorted.length - 1, idx + 1)
+            : idx <= 0
+              ? 0
+              : idx - 1;
+        const nextId = filteredAndSorted[nextIdx].id;
+        setFocusedHostId(nextId);
+        const rows = tbodyRef.current?.querySelectorAll('tr[data-host-id]');
+        if (rows) {
+          for (const row of rows) {
+            if ((row as HTMLElement).dataset.hostId === nextId) {
+              row.scrollIntoView({ block: 'nearest' });
+              break;
+            }
+          }
+        }
+        return;
+      }
+
+      if (e.key === 'Enter' && filteredAndSorted.length > 0) {
+        if (active?.tagName === 'BUTTON' || active?.tagName === 'A') return;
+        const hasFocused = focusedHostId && filteredAndSorted.some((h) => h.id === focusedHostId);
+        const targetId = hasFocused
+          ? focusedHostId
+          : active === searchInputRef.current
+            ? filteredAndSorted[0].id
+            : null;
+        if (targetId) {
+          e.preventDefault();
+          setFocusedHostId(targetId);
+          onOpenHost(targetId);
+        }
+      }
+    };
+
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [filteredAndSorted, focusedHostId, selectedHostId, searchQuery, searchInputRef, onOpenHost]);
 
   const renderSortIcon = (key: SortKey) => {
     if (sortKey !== key) return null;
@@ -278,6 +406,7 @@ export function DeviceTable({
               ['online', '在線', counts.online],
               ['offline', '離線', counts.offline],
               ['pinned', '已釘選', counts.pinned],
+              ['recent', '最近變動', counts.recent],
               ['ports', '有埠', counts.ports],
               ['untrusted', '陌生', counts.untrusted],
             ] as const
@@ -382,13 +511,14 @@ export function DeviceTable({
                 </th>
               </tr>
             </thead>
-            <tbody>
+            <tbody ref={tbodyRef}>
               {filteredAndSorted.map((h) => {
                 const isSelected = h.id === selectedHostId;
+                const isFocused = h.id === focusedHostId;
                 const effType = getEffectiveDeviceType(h);
                 const meta = DEVICE_TYPE_META[effType];
                 const TypeIcon = meta.icon;
-                const displayName = h.customName || h.hostname || '—';
+                const suggestion = suggestions.get(h.id);
                 const visiblePorts = h.ports.slice(0, 3);
                 const extraCount = h.ports.length - visiblePorts.length;
                 const uptime = getUptimePct(h);
@@ -407,11 +537,15 @@ export function DeviceTable({
                 return (
                   <tr
                     key={h.id}
-                    className={`${isSelected ? 'selected' : ''} ${!h.online ? 'offline-row' : ''} ${
+                    data-host-id={h.id}
+                    className={`${isSelected ? 'selected' : ''} ${isFocused ? 'kbd-focused' : ''} ${!h.online ? 'offline-row' : ''} ${
                       macGroup ? 'shared-mac-row' : ''
                     }`}
                     style={rowStyle}
-                    onClick={() => onSelectHost(h.id)}
+                    onClick={() => {
+                      setFocusedHostId(h.id);
+                      onSelectHost(h.id);
+                    }}
                   >
                     <td style={{ padding: '0 6px' }}>
                       <button
@@ -498,15 +632,27 @@ export function DeviceTable({
                             V{matchedVLAN.vlanId}
                           </span>
                         )}
-                        <span
-                          style={{
-                            fontWeight: h.customName ? 600 : 400,
-                            overflow: 'hidden',
-                            textOverflow: 'ellipsis',
-                          }}
-                        >
-                          {displayName}
-                        </span>
+                        {h.customName ? (
+                          <span
+                            style={{
+                              fontWeight: 600,
+                              overflow: 'hidden',
+                              textOverflow: 'ellipsis',
+                            }}
+                          >
+                            {h.customName}
+                          </span>
+                        ) : suggestion ? (
+                          <span
+                            className="suggested-name"
+                            style={{ overflow: 'hidden', textOverflow: 'ellipsis' }}
+                            title={`自動建議名稱（來源：${suggestion.sourceLabel}）— 點擊詳情可一鍵採用`}
+                          >
+                            {suggestion.name}
+                          </span>
+                        ) : (
+                          <span style={{ color: 'var(--text-muted)' }}>—</span>
+                        )}
                       </div>
                     </td>
                     <td>

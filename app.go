@@ -10,6 +10,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/sys9712/lan-radar/internal/autostart"
 	"github.com/sys9712/lan-radar/internal/model"
 	"github.com/sys9712/lan-radar/internal/monitor"
 	"github.com/sys9712/lan-radar/internal/network"
@@ -36,6 +37,7 @@ type App struct {
 	wanHeartbeat  wan.Heartbeat
 	wanHbCancel   context.CancelFunc
 	wanPingCancel context.CancelFunc
+	forceQuit     bool
 }
 
 // NewApp initializes the App controller.
@@ -84,6 +86,11 @@ func (a *App) startup(ctx context.Context) {
 		}
 	}
 
+	// Sync UI switch with actual OS autostart state if readable.
+	if enabled, err := autostart.IsEnabled(); err == nil {
+		a.config.LaunchAtLogin = enabled
+	}
+
 	// Auto-populate default CIDR from local active interface if unset.
 	if a.config.CIDR == "" {
 		if ifaces, err := network.ListInterfaces(); err == nil && len(ifaces) > 0 {
@@ -127,6 +134,94 @@ func (a *App) startup(ctx context.Context) {
 			}
 		}
 	}()
+}
+
+// domReady runs once the webview DOM is loaded and the native window is realized.
+// ScreenGetAll must run here (not in startup) so GTK window handles exist on Linux.
+func (a *App) domReady(_ context.Context) {
+	a.restoreWindowState()
+}
+
+func (a *App) restoreWindowState() {
+	if a.ctx == nil || a.store == nil {
+		return
+	}
+	ws, found, err := a.store.LoadWindowState()
+	if err != nil || !found {
+		return
+	}
+	var screens []screenBounds
+	if list, err := runtime.ScreenGetAll(a.ctx); err == nil {
+		for _, s := range list {
+			w, h := s.Size.Width, s.Size.Height
+			if w <= 0 || h <= 0 {
+				w, h = s.Width, s.Height
+			}
+			if w > 0 && h > 0 {
+				screens = append(screens, screenBounds{Width: w, Height: h})
+			}
+		}
+	}
+	w, h, usePos, x, y, maximised := validateWindowState(ws, screens)
+	runtime.WindowSetSize(a.ctx, w, h)
+	if usePos {
+		runtime.WindowSetPosition(a.ctx, x, y)
+	} else {
+		runtime.WindowCenter(a.ctx)
+	}
+	if maximised {
+		runtime.WindowMaximise(a.ctx)
+	}
+}
+
+func (a *App) saveWindowState() {
+	if a.ctx == nil || a.store == nil || runtime.WindowIsMinimised(a.ctx) {
+		return
+	}
+	if runtime.WindowIsMaximised(a.ctx) {
+		ws, found, err := a.store.LoadWindowState()
+		if err != nil || !found {
+			ws = model.WindowState{Width: defaultWindowWidth, Height: defaultWindowHeight}
+		}
+		ws.Maximised = true
+		_ = a.store.SaveWindowState(ws)
+		return
+	}
+	w, h := runtime.WindowGetSize(a.ctx)
+	x, y := runtime.WindowGetPosition(a.ctx)
+	if w >= 600 && h >= 400 && x > minimizedCoordGuard && y > minimizedCoordGuard {
+		_ = a.store.SaveWindowState(model.WindowState{
+			Width:     w,
+			Height:    h,
+			X:         x,
+			Y:         y,
+			HasPos:    true,
+			Maximised: false,
+		})
+	}
+}
+
+// beforeClose persists window geometry and optionally minimizes instead of exiting.
+func (a *App) beforeClose(ctx context.Context) (prevent bool) {
+	a.saveWindowState()
+	a.mu.Lock()
+	hide := a.config.CloseToBackground && !a.forceQuit
+	a.mu.Unlock()
+	if hide {
+		runtime.WindowMinimise(ctx)
+		return true
+	}
+	return false
+}
+
+// QuitApp bypasses CloseToBackground and exits the application cleanly.
+func (a *App) QuitApp() {
+	a.mu.Lock()
+	a.forceQuit = true
+	a.mu.Unlock()
+	if a.ctx != nil {
+		runtime.Quit(a.ctx)
+	}
 }
 
 // shutdown cleans up active scans, live pings, WAN heartbeat, scheduler, and SQLite.
@@ -273,6 +368,16 @@ func (a *App) SaveConfig(cfg model.ScanConfig) (model.ScanConfig, error) {
 	}
 	if cfg.PortPreset == "" {
 		cfg.PortPreset = "top25"
+	}
+
+	a.mu.Lock()
+	prevLaunch := a.config.LaunchAtLogin
+	a.mu.Unlock()
+
+	if cfg.LaunchAtLogin != prevLaunch {
+		if err := autostart.SetEnabled(cfg.LaunchAtLogin); err != nil {
+			return a.GetConfig(), fmt.Errorf("設定開機自動啟動失敗：%w", err)
+		}
 	}
 
 	a.mu.Lock()

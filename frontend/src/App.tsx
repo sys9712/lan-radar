@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { api, isWailsRuntime } from './lib/bridge';
+import { loadUIPrefs, patchUIPrefs } from './lib/uiPrefs';
 import type {
   AlertEvent,
   DashboardSummary,
@@ -39,6 +40,9 @@ const DEFAULT_CONFIG: ScanConfig = {
   concurrency: 64,
   timeoutMs: 800,
   autoIntervalMin: 0,
+  scanOnStartup: true,
+  closeToBackground: false,
+  launchAtLogin: false,
   enableOsNotify: true,
   notifyNewDevice: true,
   notifyOffline: true,
@@ -70,8 +74,12 @@ const IDLE_PROGRESS: ScanProgress = {
 };
 
 export function App() {
-  const [theme, setTheme] = useState<'dark' | 'light'>('dark');
-  const [activeTab, setActiveTab] = useState<NavTab>('devices');
+  const initialPrefsRef = useRef<ReturnType<typeof loadUIPrefs> | null>(null);
+  if (!initialPrefsRef.current) {
+    initialPrefsRef.current = loadUIPrefs();
+  }
+  const [theme, setTheme] = useState<'dark' | 'light'>(initialPrefsRef.current.theme);
+  const [activeTab, setActiveTab] = useState<NavTab>(initialPrefsRef.current.activeTab);
   const [interfaces, setInterfaces] = useState<NetworkInterface[]>([]);
   const [vlans, setVlans] = useState<VLANProfile[]>([]);
   const [config, setConfig] = useState<ScanConfig>(DEFAULT_CONFIG);
@@ -83,14 +91,15 @@ export function App() {
 
   const [selectedHostId, setSelectedHostId] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
-  const [deviceFilter, setDeviceFilter] = useState<DeviceFilter>('all');
-  const [typeFilter, setTypeFilter] = useState<'all' | DeviceType>('all');
-  const [subnetOnly, setSubnetOnly] = useState(false);
+  const [deviceFilter, setDeviceFilter] = useState<DeviceFilter>(initialPrefsRef.current.deviceFilter);
+  const [typeFilter, setTypeFilter] = useState<'all' | DeviceType>(initialPrefsRef.current.typeFilter);
+  const [subnetOnly, setSubnetOnly] = useState(initialPrefsRef.current.subnetOnly);
   const [livePingHostId, setLivePingHostId] = useState<string | null>(null);
   const [livePingSamples, setLivePingSamples] = useState<LivePingSample[]>([]);
   const [toasts, setToasts] = useState<ToastMsg[]>([]);
 
   const searchInputRef = useRef<HTMLInputElement | null>(null);
+  const didAutoScanRef = useRef(false);
 
   const pushToast = useCallback((title: string, body: string) => {
     const id = `${Date.now()}-${Math.random()}`;
@@ -104,6 +113,10 @@ export function App() {
     document.documentElement.setAttribute('data-theme', theme);
   }, [theme]);
 
+  useEffect(() => {
+    patchUIPrefs({ theme, activeTab, deviceFilter, typeFilter, subnetOnly });
+  }, [theme, activeTab, deviceFilter, typeFilter, subnetOnly]);
+
   // Stop live ping whenever selected host changes or drawer closes
   useEffect(() => {
     if (livePingHostId && livePingHostId !== selectedHostId) {
@@ -113,32 +126,9 @@ export function App() {
     }
   }, [selectedHostId, livePingHostId]);
 
-  // Initial load from Go backend
+  // Subscribe to backend events before initial load so startup auto-scan events are never missed.
   useEffect(() => {
     let active = true;
-    (async () => {
-      try {
-        const [ifaces, cfg, hostList, sum, alertList, hb, vlanList] = await Promise.all([
-          api.getInterfaces(),
-          api.getConfig(),
-          api.getHosts(),
-          api.getSummary(),
-          api.getAlerts(),
-          api.getWANHeartbeat(),
-          api.getVLANs(),
-        ]);
-        if (!active) return;
-        setInterfaces(ifaces);
-        setConfig(cfg);
-        setHosts(hostList);
-        setSummary(sum);
-        setAlerts(alertList);
-        setWanHeartbeat(hb);
-        setVlans(vlanList);
-      } catch (err) {
-        pushToast('初始化失敗', String(err));
-      }
-    })();
 
     const offProgress = api.onScanProgress((p) => setProgress(p));
     const offWanHb = api.onWANHeartbeat((hb) => setWanHeartbeat(hb));
@@ -184,6 +174,35 @@ export function App() {
       setLivePingSamples((prev) => [...prev.slice(-39), sample]);
     });
 
+    (async () => {
+      try {
+        const [ifaces, cfg, hostList, sum, alertList, hb, vlanList] = await Promise.all([
+          api.getInterfaces(),
+          api.getConfig(),
+          api.getHosts(),
+          api.getSummary(),
+          api.getAlerts(),
+          api.getWANHeartbeat(),
+          api.getVLANs(),
+        ]);
+        if (!active) return;
+        setInterfaces(ifaces);
+        setConfig(cfg);
+        setHosts(hostList);
+        setSummary(sum);
+        setAlerts(alertList);
+        setWanHeartbeat(hb);
+        setVlans(vlanList);
+
+        if (cfg.scanOnStartup && cfg.cidr && !didAutoScanRef.current) {
+          didAutoScanRef.current = true;
+          void api.startScan(cfg.cidr, cfg.portPreset, cfg.customPorts).catch(() => {});
+        }
+      } catch (err) {
+        pushToast('初始化失敗', String(err));
+      }
+    })();
+
     return () => {
       active = false;
       offProgress();
@@ -210,7 +229,11 @@ export function App() {
     await api.stopScan();
   }, []);
 
-  // Global keyboard shortcuts (Ctrl/Cmd+K, Ctrl/Cmd+R, Esc, Up/Down in device table)
+  const handleQuitApp = useCallback(async () => {
+    await api.quitApp();
+  }, []);
+
+  // Global keyboard shortcuts (Ctrl/Cmd+K, Ctrl/Cmd+R, Esc)
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       const mod = e.metaKey || e.ctrlKey;
@@ -230,35 +253,24 @@ export function App() {
         return;
       }
       if (e.key === 'Escape') {
+        if (document.activeElement === searchInputRef.current) {
+          if (searchQuery) {
+            setSearchQuery('');
+          } else {
+            searchInputRef.current?.blur();
+          }
+          return;
+        }
         if (selectedHostId) {
           setSelectedHostId(null);
         } else if (searchQuery) {
           setSearchQuery('');
         }
-        return;
-      }
-      if (
-        activeTab === 'devices' &&
-        (e.key === 'ArrowDown' || e.key === 'ArrowUp') &&
-        document.activeElement?.tagName !== 'INPUT' &&
-        document.activeElement?.tagName !== 'TEXTAREA' &&
-        document.activeElement?.tagName !== 'SELECT' &&
-        hosts.length > 0
-      ) {
-        e.preventDefault();
-        const idx = hosts.findIndex((h) => h.id === selectedHostId);
-        if (e.key === 'ArrowDown') {
-          const next = idx < 0 ? 0 : Math.min(hosts.length - 1, idx + 1);
-          setSelectedHostId(hosts[next].id);
-        } else {
-          const prev = idx <= 0 ? 0 : idx - 1;
-          setSelectedHostId(hosts[prev].id);
-        }
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [activeTab, hosts, selectedHostId, searchQuery, progress.scanning, handleStartScan, handleStopScan]);
+  }, [selectedHostId, searchQuery, progress.scanning, handleStartScan, handleStopScan]);
 
   const handleSaveConfig = async (next: ScanConfig) => {
     try {
@@ -491,7 +503,9 @@ export function App() {
           unreadAlerts={summary.unreadAlerts}
           lastScanAt={summary.lastScanAt}
           wanHeartbeat={wanHeartbeat}
+          closeToBackground={config.closeToBackground}
           onSelectTab={setActiveTab}
+          onQuitApp={() => void handleQuitApp()}
         />
 
         <main className="main-content">
@@ -504,6 +518,7 @@ export function App() {
               <div className="split-view">
                 <DeviceTable
                   hosts={hosts}
+                  alerts={alerts}
                   vlans={vlans}
                   cidr={config.cidr}
                   selectedHostId={selectedHostId}
@@ -520,6 +535,7 @@ export function App() {
                   onSelectHost={(id) =>
                     setSelectedHostId((prev) => (prev === id ? null : id))
                   }
+                  onOpenHost={(id) => setSelectedHostId(id)}
                   onTogglePin={handleTogglePin}
                   onStartScan={handleStartScan}
                   onTrustAll={handleTrustAll}
@@ -590,6 +606,7 @@ export function App() {
               onSaveConfig={handleSaveConfig}
               onTestWebhook={handleTestWebhook}
               onExport={handleExport}
+              onQuitApp={handleQuitApp}
             />
           )}
         </main>

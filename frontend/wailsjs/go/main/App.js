@@ -102,6 +102,10 @@ export function ProbePathMTU(arg1) {
   return window['go']['main']['App']['ProbePathMTU'](arg1);
 }
 
+export function QuitApp() {
+  return window['go']['main']['App']['QuitApp']();
+}
+
 export function RefreshWANHeartbeat() {
   return window['go']['main']['App']['RefreshWANHeartbeat']();
 }

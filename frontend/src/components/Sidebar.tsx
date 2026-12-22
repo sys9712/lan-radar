@@ -1,4 +1,4 @@
-import { Bell, Globe, Grid, Monitor, Network, Settings, Wrench } from 'lucide-react';
+import { Bell, Globe, Grid, Monitor, Network, Power, Settings, Wrench } from 'lucide-react';
 import type { NavTab, WanHeartbeat } from '../types/lan';
 
 interface SidebarProps {
@@ -6,7 +6,9 @@ interface SidebarProps {
   unreadAlerts: number;
   lastScanAt: number;
   wanHeartbeat: WanHeartbeat | null;
+  closeToBackground: boolean;
   onSelectTab: (tab: NavTab) => void;
+  onQuitApp: () => void;
 }
 
 export function Sidebar({
@@ -14,7 +16,9 @@ export function Sidebar({
   unreadAlerts,
   lastScanAt,
   wanHeartbeat,
+  closeToBackground,
   onSelectTab,
+  onQuitApp,
 }: SidebarProps) {
   const items: Array<{ id: NavTab; label: string; icon: typeof Monitor; badge?: number }> = [
     { id: 'devices', label: '裝置總覽', icon: Monitor },
@@ -94,7 +98,19 @@ export function Sidebar({
         <div style={{ marginTop: '6px' }}>
           上次掃描：<span className="tabular-mono">{lastScanText}</span>
         </div>
-        <div style={{ opacity: 0.75 }}>快捷鍵：Ctrl+K 搜尋 · Ctrl+R 掃描</div>
+        <div style={{ opacity: 0.75 }}>快捷鍵：Ctrl+K 搜尋 · ↑↓/Enter 選取 · Ctrl+R 掃描</div>
+
+        {closeToBackground && (
+          <button
+            type="button"
+            className="sidebar-quit-btn"
+            onClick={onQuitApp}
+            title="完全結束 LAN Radar 與背景監控"
+          >
+            <Power size={12} />
+            <span>結束背景監控</span>
+          </button>
+        )}
       </div>
     </aside>
   );

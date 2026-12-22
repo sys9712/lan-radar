@@ -151,6 +151,9 @@ type ScanConfig struct {
 	Concurrency       int    `json:"concurrency"`
 	TimeoutMs         int    `json:"timeoutMs"`
 	AutoIntervalMin   int    `json:"autoIntervalMin"` // 0 = disabled
+	ScanOnStartup     bool   `json:"scanOnStartup"`
+	CloseToBackground bool   `json:"closeToBackground"`
+	LaunchAtLogin     bool   `json:"launchAtLogin"`
 	EnableOSNotify    bool   `json:"enableOsNotify"`
 	NotifyNewDevice   bool   `json:"notifyNewDevice"`
 	NotifyOffline     bool   `json:"notifyOffline"`
@@ -158,6 +161,16 @@ type ScanConfig struct {
 	NotifyPortChange  bool   `json:"notifyPortChange"`
 	NotifyIPChange    bool   `json:"notifyIpChange"`
 	WebhookURL        string `json:"webhookUrl"`
+}
+
+// WindowState persists the desktop window size, position, and maximised flag.
+type WindowState struct {
+	Width     int  `json:"width"`
+	Height    int  `json:"height"`
+	X         int  `json:"x"`
+	Y         int  `json:"y"`
+	HasPos    bool `json:"hasPos"`
+	Maximised bool `json:"maximised"`
 }
 
 // DefaultScanConfig returns sensible defaults for a /24 LAN.
@@ -169,6 +182,9 @@ func DefaultScanConfig() ScanConfig {
 		Concurrency:       64,
 		TimeoutMs:         800,
 		AutoIntervalMin:   0,
+		ScanOnStartup:     true,
+		CloseToBackground: false,
+		LaunchAtLogin:     false,
 		EnableOSNotify:    true,
 		NotifyNewDevice:   true,
 		NotifyOffline:     true,

@@ -209,6 +209,9 @@ export namespace model {
 	    concurrency: number;
 	    timeoutMs: number;
 	    autoIntervalMin: number;
+	    scanOnStartup: boolean;
+	    closeToBackground: boolean;
+	    launchAtLogin: boolean;
 	    enableOsNotify: boolean;
 	    notifyNewDevice: boolean;
 	    notifyOffline: boolean;
@@ -229,6 +232,9 @@ export namespace model {
 	        this.concurrency = source["concurrency"];
 	        this.timeoutMs = source["timeoutMs"];
 	        this.autoIntervalMin = source["autoIntervalMin"];
+	        this.scanOnStartup = source["scanOnStartup"];
+	        this.closeToBackground = source["closeToBackground"];
+	        this.launchAtLogin = source["launchAtLogin"];
 	        this.enableOsNotify = source["enableOsNotify"];
 	        this.notifyNewDevice = source["notifyNewDevice"];
 	        this.notifyOffline = source["notifyOffline"];

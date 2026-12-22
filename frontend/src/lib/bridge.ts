@@ -87,6 +87,7 @@ declare global {
           RunSpeedTest(sizeMB: number): Promise<SpeedTestResult>;
           GenerateDiagnosticReport(): Promise<string>;
           SaveDiagnosticReportToFile(): Promise<string>;
+          QuitApp(): Promise<void>;
         };
       };
     };
@@ -155,6 +156,9 @@ export const api = {
         concurrency: 64,
         timeoutMs: 800,
         autoIntervalMin: 0,
+        scanOnStartup: true,
+        closeToBackground: false,
+        launchAtLogin: false,
         enableOsNotify: true,
         notifyNewDevice: true,
         notifyOffline: true,
@@ -513,5 +517,11 @@ export const api = {
   onVLANsUpdated(cb: (vlans: VLANProfile[]) => void): () => void {
     if (!window.runtime?.EventsOn) return () => {};
     return window.runtime.EventsOn('vlans:updated', (data) => cb((data as VLANProfile[]) ?? []));
+  },
+
+  async quitApp(): Promise<void> {
+    const app = getApp();
+    if (!app) return;
+    return app.QuitApp();
   },
 };

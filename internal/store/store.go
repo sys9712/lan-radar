@@ -470,6 +470,40 @@ func (s *Store) SaveConfig(cfg model.ScanConfig) error {
 	return err
 }
 
+// LoadWindowState loads persisted window geometry from settings.
+// Returns (zero, false, nil) if unset or corrupt.
+func (s *Store) LoadWindowState() (model.WindowState, bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	var raw string
+	err := s.db.QueryRow(`SELECT value FROM settings WHERE key = 'window_state'`).Scan(&raw)
+	if err == sql.ErrNoRows {
+		return model.WindowState{}, false, nil
+	}
+	if err != nil {
+		return model.WindowState{}, false, err
+	}
+	var ws model.WindowState
+	if err := json.Unmarshal([]byte(raw), &ws); err != nil {
+		return model.WindowState{}, false, nil
+	}
+	return ws, true, nil
+}
+
+// SaveWindowState persists window geometry separately from scan_config.
+func (s *Store) SaveWindowState(ws model.WindowState) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	raw, err := json.Marshal(ws)
+	if err != nil {
+		return err
+	}
+	_, err = s.db.Exec(`INSERT INTO settings (key, value) VALUES ('window_state', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value`, string(raw))
+	return err
+}
+
 // ExportCSV formats hosts into a UTF-8 CSV report.
 func ExportCSV(hosts []model.Host) (string, error) {
 	var buf bytes.Buffer

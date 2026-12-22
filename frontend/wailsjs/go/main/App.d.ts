@@ -54,6 +54,8 @@ export function OpenWebURL(arg1:string):Promise<void>;
 
 export function ProbePathMTU(arg1:string):Promise<toolbox.MTUResult>;
 
+export function QuitApp():Promise<void>;
+
 export function RefreshWANHeartbeat():Promise<wan.Heartbeat>;
 
 export function RunSpeedTest(arg1:number):Promise<toolbox.SpeedTestResult>;
