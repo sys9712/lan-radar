@@ -41,7 +41,7 @@ const DEFAULT_CONFIG: ScanConfig = {
   timeoutMs: 800,
   autoIntervalMin: 0,
   scanOnStartup: true,
-  closeToBackground: false,
+  closeToBackground: true,
   launchAtLogin: false,
   enableOsNotify: true,
   notifyNewDevice: true,
@@ -505,6 +505,7 @@ export function App() {
           wanHeartbeat={wanHeartbeat}
           closeToBackground={config.closeToBackground}
           onSelectTab={setActiveTab}
+          onToggleMini={() => void api.toggleMiniWindow()}
           onQuitApp={() => void handleQuitApp()}
         />
 

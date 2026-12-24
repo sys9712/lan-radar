@@ -3,12 +3,7 @@ package main
 import (
 	"embed"
 
-	"github.com/wailsapp/wails/v2"
-	"github.com/wailsapp/wails/v2/pkg/options"
-	"github.com/wailsapp/wails/v2/pkg/options/assetserver"
-	"github.com/wailsapp/wails/v2/pkg/options/linux"
-	"github.com/wailsapp/wails/v2/pkg/options/mac"
-	"github.com/wailsapp/wails/v2/pkg/options/windows"
+	"github.com/wailsapp/wails/v3/pkg/application"
 )
 
 //go:embed all:frontend/dist
@@ -27,43 +22,80 @@ func main() {
 
 	app := NewApp()
 
-	err := wails.Run(&options.App{
+	wailsApp := application.New(application.Options{
+		Name:        "LAN Radar",
+		Description: "跨平台內網網路掃描與網路工具百寶箱",
+		Icon:        appIcon,
+		Services: []application.Service{
+			application.NewService(app),
+		},
+		Assets: application.AssetOptions{
+			Handler: application.AssetFileServerFS(assets),
+		},
+		Mac: application.MacOptions{
+			ApplicationShouldTerminateAfterLastWindowClosed: false,
+		},
+		Linux: application.LinuxOptions{
+			ProgramName: "lan-radar",
+		},
+	})
+
+	mainWin := wailsApp.Window.NewWithOptions(application.WebviewWindowOptions{
+		Name:             "main",
 		Title:            "LAN Radar — 內網網路掃描與監控",
 		Width:            1280,
 		Height:           820,
 		MinWidth:         1024,
 		MinHeight:        680,
-		BackgroundColour: &options.RGBA{R: 11, G: 14, B: 20, A: 255},
-		AssetServer: &assetserver.Options{
-			Assets: assets,
-		},
-		OnStartup:     app.startup,
-		OnDomReady:    app.domReady,
-		OnBeforeClose: app.beforeClose,
-		OnShutdown:    app.shutdown,
-		Bind: []interface{}{
-			app,
-		},
-		Linux: &linux.Options{
-			Icon:        linuxIcon,
-			ProgramName: "lan-radar",
-		},
-		Mac: &mac.Options{
-			TitleBar: mac.TitleBarDefault(),
-			About: &mac.AboutInfo{
-				Title:   "LAN Radar",
-				Message: "跨平台內網網路掃描與網路工具百寶箱",
-				Icon:    appIcon,
-			},
-		},
-		Windows: &windows.Options{
-			WebviewIsTransparent: false,
-			WindowIsTranslucent:  false,
-			Theme:                windows.SystemDefault,
-		},
+		BackgroundColour: application.NewRGB(11, 14, 20),
+		URL:              "/",
 	})
 
-	if err != nil {
+	miniWin := wailsApp.Window.NewWithOptions(application.WebviewWindowOptions{
+		Name:             "mini-monitor",
+		Title:            "LAN Radar 監控",
+		Width:            320,
+		Height:           276,
+		MinWidth:         280,
+		MinHeight:        220,
+		Hidden:           true,
+		AlwaysOnTop:      false,
+		BackgroundColour: application.NewRGB(11, 14, 20),
+		URL:              "/#/mini",
+	})
+
+	app.attachWindows(wailsApp, mainWin, miniWin)
+
+	tray := wailsApp.SystemTray.New()
+	tray.SetIcon(linuxIcon)
+	tray.SetTooltip("LAN Radar — 啟動中")
+	tray.OnClick(func() {
+		app.ToggleMainWindow()
+	})
+
+	trayMenu := wailsApp.Menu.New()
+	trayMenu.Add("顯示主視窗").OnClick(func(_ *application.Context) {
+		app.ShowMainWindow()
+	})
+	trayMenu.Add("浮動監控小視窗").OnClick(func(_ *application.Context) {
+		app.ToggleMiniWindow()
+	})
+	trayMenu.Add("立即掃描內網").OnClick(func(_ *application.Context) {
+		cfg := app.GetConfig()
+		_ = app.StartScan(cfg.CIDR, cfg.PortPreset, cfg.CustomPorts)
+	})
+	trayMenu.AddSeparator()
+	statusItem := trayMenu.Add("外網：檢查中 · 裝置：—")
+	statusItem.SetEnabled(false)
+	trayMenu.AddSeparator()
+	trayMenu.Add("完全結束程式").OnClick(func(_ *application.Context) {
+		app.QuitApp()
+	})
+	tray.SetMenu(trayMenu)
+
+	app.attachTray(tray, statusItem)
+
+	if err := wailsApp.Run(); err != nil {
 		println("Error:", err.Error())
 	}
 }

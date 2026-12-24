@@ -76,3 +76,30 @@ func validateWindowState(ws model.WindowState, screens []screenBounds) (width, h
 	}
 	return width, height, true, ws.X, ws.Y, maximised
 }
+
+// validateMiniWindowPosition sanitizes the floating mini-monitor window position.
+func validateMiniWindowPosition(ms model.MiniWindowState, screens []screenBounds) (usePos bool, x, y int) {
+	if !ms.HasPos || ms.X <= minimizedCoordGuard || ms.Y <= minimizedCoordGuard {
+		return false, 0, 0
+	}
+	validPos := false
+	switch len(screens) {
+	case 0:
+		validPos = ms.X >= 0 && ms.X <= 3840 && ms.Y >= 0 && ms.Y <= 2160
+	case 1:
+		validPos = ms.X >= -40 && ms.X <= screens[0].Width-80 &&
+			ms.Y >= -40 && ms.Y <= screens[0].Height-80
+	default:
+		var sumW, sumH int
+		for _, s := range screens {
+			sumW += s.Width
+			sumH += s.Height
+		}
+		validPos = ms.X >= -sumW && ms.X <= sumW-80 &&
+			ms.Y >= -sumH && ms.Y <= sumH-80
+	}
+	if !validPos {
+		return false, 0, 0
+	}
+	return true, ms.X, ms.Y
+}

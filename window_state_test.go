@@ -73,3 +73,22 @@ func TestValidateWindowState(t *testing.T) {
 		t.Fatalf("expected dual-monitor position accepted, got usePos=%v (%d,%d)", usePos, x, y)
 	}
 }
+
+func TestValidateMiniWindowPosition(t *testing.T) {
+	single := []screenBounds{{Width: 1920, Height: 1080}}
+
+	ok, x, y := validateMiniWindowPosition(model.MiniWindowState{X: 1560, Y: 40, HasPos: true}, single)
+	if !ok || x != 1560 || y != 40 {
+		t.Fatalf("expected valid mini pos, got ok=%v (%d,%d)", ok, x, y)
+	}
+
+	ok, _, _ = validateMiniWindowPosition(model.MiniWindowState{X: 2200, Y: 40, HasPos: true}, single)
+	if ok {
+		t.Fatalf("expected off-screen mini pos rejected")
+	}
+
+	ok, _, _ = validateMiniWindowPosition(model.MiniWindowState{X: -32000, Y: -32000, HasPos: true}, single)
+	if ok {
+		t.Fatalf("expected minimized mini pos rejected")
+	}
+}

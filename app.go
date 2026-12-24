@@ -18,26 +18,35 @@ import (
 	"github.com/sys9712/lan-radar/internal/store"
 	"github.com/sys9712/lan-radar/internal/toolbox"
 	"github.com/sys9712/lan-radar/internal/wan"
-	"github.com/wailsapp/wails/v2/pkg/runtime"
+	"github.com/wailsapp/wails/v3/pkg/application"
+	"github.com/wailsapp/wails/v3/pkg/events"
 )
 
-// App is the Wails backend controller bound to the React frontend.
+// App is the Wails v3 service controller bound to the React frontend.
 type App struct {
-	ctx           context.Context
-	mu            sync.Mutex
-	engine        *scanner.Engine
-	store         *store.Store
-	scheduler     *monitor.Scheduler
-	config        model.ScanConfig
-	hosts         map[string]model.Host
-	lastScanAt    int64
-	scanCancel    context.CancelFunc
-	scanning      bool
-	pingCancel    context.CancelFunc
-	wanHeartbeat  wan.Heartbeat
-	wanHbCancel   context.CancelFunc
-	wanPingCancel context.CancelFunc
-	forceQuit     bool
+	ctx             context.Context
+	wailsApp        *application.App
+	mainWin         *application.WebviewWindow
+	miniWin         *application.WebviewWindow
+	tray            *application.SystemTray
+	trayStatusItem  *application.MenuItem
+	mainRestoreOnce sync.Once
+	miniRestoreOnce sync.Once
+	miniAlwaysOnTop bool
+	mu              sync.Mutex
+	engine          *scanner.Engine
+	store           *store.Store
+	scheduler       *monitor.Scheduler
+	config          model.ScanConfig
+	hosts           map[string]model.Host
+	lastScanAt      int64
+	scanCancel      context.CancelFunc
+	scanning        bool
+	pingCancel      context.CancelFunc
+	wanHeartbeat    wan.Heartbeat
+	wanHbCancel     context.CancelFunc
+	wanPingCancel   context.CancelFunc
+	forceQuit       bool
 }
 
 // NewApp initializes the App controller.
@@ -48,8 +57,49 @@ func NewApp() *App {
 	}
 }
 
-// startup is called by Wails when the application starts.
-func (a *App) startup(ctx context.Context) {
+func (a *App) attachWindows(wailsApp *application.App, mainWin, miniWin *application.WebviewWindow) {
+	a.wailsApp = wailsApp
+	a.mainWin = mainWin
+	a.miniWin = miniWin
+
+	if mainWin != nil {
+		mainWin.OnWindowEvent(events.Common.WindowShow, func(_ *application.WindowEvent) {
+			a.mainRestoreOnce.Do(a.restoreWindowState)
+		})
+		mainWin.RegisterHook(events.Common.WindowClosing, func(e *application.WindowEvent) {
+			a.saveWindowState()
+			a.mu.Lock()
+			hide := a.config.CloseToBackground && !a.forceQuit
+			a.mu.Unlock()
+			if hide {
+				mainWin.Hide()
+				e.Cancel()
+			}
+		})
+	}
+
+	if miniWin != nil {
+		miniWin.RegisterHook(events.Common.WindowClosing, func(e *application.WindowEvent) {
+			a.saveMiniWindowState()
+			a.mu.Lock()
+			fq := a.forceQuit
+			a.mu.Unlock()
+			if !fq {
+				miniWin.Hide()
+				e.Cancel()
+			}
+		})
+	}
+}
+
+func (a *App) attachTray(tray *application.SystemTray, statusItem *application.MenuItem) {
+	a.tray = tray
+	a.trayStatusItem = statusItem
+	a.updateTrayStatus()
+}
+
+// ServiceStartup is called by Wails v3 when the application starts.
+func (a *App) ServiceStartup(ctx context.Context, _ application.ServiceOptions) error {
 	a.ctx = ctx
 
 	var dbErr error
@@ -70,6 +120,14 @@ func (a *App) startup(ctx context.Context) {
 			if list, err := st.LoadHosts(); err == nil {
 				for _, h := range list {
 					a.hosts[h.ID] = h
+				}
+			}
+			if ms, found, err := st.LoadMiniWindowState(); err == nil && found {
+				a.mu.Lock()
+				a.miniAlwaysOnTop = ms.AlwaysOnTop
+				a.mu.Unlock()
+				if a.miniWin != nil && ms.AlwaysOnTop {
+					a.miniWin.SetAlwaysOnTop(true)
 				}
 			}
 		}
@@ -100,6 +158,8 @@ func (a *App) startup(ctx context.Context) {
 		}
 	}
 
+	a.updateTrayStatus()
+
 	a.scheduler = monitor.NewScheduler(func() {
 		cfg := a.GetConfig()
 		_ = a.StartScan(cfg.CIDR, cfg.PortPreset, cfg.CustomPorts)
@@ -121,6 +181,7 @@ func (a *App) startup(ctx context.Context) {
 			a.wanHeartbeat = hb
 			a.mu.Unlock()
 			a.emitEvent("wan:heartbeat", hb)
+			a.updateTrayStatus()
 		}
 		check()
 		ticker := time.NewTicker(30 * time.Second)
@@ -134,51 +195,54 @@ func (a *App) startup(ctx context.Context) {
 			}
 		}
 	}()
+	return nil
 }
 
-// domReady runs once the webview DOM is loaded and the native window is realized.
-// ScreenGetAll must run here (not in startup) so GTK window handles exist on Linux.
-func (a *App) domReady(_ context.Context) {
-	a.restoreWindowState()
+func (a *App) collectScreenBounds() []screenBounds {
+	var screens []screenBounds
+	if a.wailsApp == nil {
+		return screens
+	}
+	for _, s := range a.wailsApp.Screen.GetAll() {
+		if s == nil {
+			continue
+		}
+		w, h := s.Size.Width, s.Size.Height
+		if w <= 0 || h <= 0 {
+			w, h = s.Bounds.Width, s.Bounds.Height
+		}
+		if w > 0 && h > 0 {
+			screens = append(screens, screenBounds{Width: w, Height: h})
+		}
+	}
+	return screens
 }
 
 func (a *App) restoreWindowState() {
-	if a.ctx == nil || a.store == nil {
+	if a.mainWin == nil || a.store == nil {
 		return
 	}
 	ws, found, err := a.store.LoadWindowState()
 	if err != nil || !found {
 		return
 	}
-	var screens []screenBounds
-	if list, err := runtime.ScreenGetAll(a.ctx); err == nil {
-		for _, s := range list {
-			w, h := s.Size.Width, s.Size.Height
-			if w <= 0 || h <= 0 {
-				w, h = s.Width, s.Height
-			}
-			if w > 0 && h > 0 {
-				screens = append(screens, screenBounds{Width: w, Height: h})
-			}
-		}
-	}
-	w, h, usePos, x, y, maximised := validateWindowState(ws, screens)
-	runtime.WindowSetSize(a.ctx, w, h)
+	w, h, usePos, x, y, maximised := validateWindowState(ws, a.collectScreenBounds())
+	a.mainWin.SetSize(w, h)
 	if usePos {
-		runtime.WindowSetPosition(a.ctx, x, y)
+		a.mainWin.SetPosition(x, y)
 	} else {
-		runtime.WindowCenter(a.ctx)
+		a.mainWin.Center()
 	}
 	if maximised {
-		runtime.WindowMaximise(a.ctx)
+		a.mainWin.Maximise()
 	}
 }
 
 func (a *App) saveWindowState() {
-	if a.ctx == nil || a.store == nil || runtime.WindowIsMinimised(a.ctx) {
+	if a.mainWin == nil || a.store == nil || a.mainWin.IsMinimised() {
 		return
 	}
-	if runtime.WindowIsMaximised(a.ctx) {
+	if a.mainWin.IsMaximised() {
 		ws, found, err := a.store.LoadWindowState()
 		if err != nil || !found {
 			ws = model.WindowState{Width: defaultWindowWidth, Height: defaultWindowHeight}
@@ -187,8 +251,8 @@ func (a *App) saveWindowState() {
 		_ = a.store.SaveWindowState(ws)
 		return
 	}
-	w, h := runtime.WindowGetSize(a.ctx)
-	x, y := runtime.WindowGetPosition(a.ctx)
+	w, h := a.mainWin.Size()
+	x, y := a.mainWin.Position()
 	if w >= 600 && h >= 400 && x > minimizedCoordGuard && y > minimizedCoordGuard {
 		_ = a.store.SaveWindowState(model.WindowState{
 			Width:     w,
@@ -201,17 +265,149 @@ func (a *App) saveWindowState() {
 	}
 }
 
-// beforeClose persists window geometry and optionally minimizes instead of exiting.
-func (a *App) beforeClose(ctx context.Context) (prevent bool) {
-	a.saveWindowState()
-	a.mu.Lock()
-	hide := a.config.CloseToBackground && !a.forceQuit
-	a.mu.Unlock()
-	if hide {
-		runtime.WindowMinimise(ctx)
-		return true
+func (a *App) restoreMiniWindowState() {
+	if a.miniWin == nil || a.store == nil {
+		return
 	}
-	return false
+	ms, found, err := a.store.LoadMiniWindowState()
+	if err != nil || !found {
+		return
+	}
+	usePos, x, y := validateMiniWindowPosition(ms, a.collectScreenBounds())
+	if usePos {
+		a.miniWin.SetPosition(x, y)
+	} else {
+		a.miniWin.Center()
+	}
+	a.miniWin.SetAlwaysOnTop(ms.AlwaysOnTop)
+}
+
+func (a *App) saveMiniWindowState() {
+	if a.miniWin == nil || a.store == nil {
+		return
+	}
+	x, y := a.miniWin.Position()
+	a.mu.Lock()
+	onTop := a.miniAlwaysOnTop
+	a.mu.Unlock()
+	if x > minimizedCoordGuard && y > minimizedCoordGuard {
+		_ = a.store.SaveMiniWindowState(model.MiniWindowState{
+			X:           x,
+			Y:           y,
+			HasPos:      true,
+			AlwaysOnTop: onTop,
+		})
+	} else {
+		ms, _, _ := a.store.LoadMiniWindowState()
+		ms.AlwaysOnTop = onTop
+		_ = a.store.SaveMiniWindowState(ms)
+	}
+}
+
+func (a *App) updateTrayStatus() {
+	if a.tray == nil && a.trayStatusItem == nil {
+		return
+	}
+	a.mu.Lock()
+	onlineCount := 0
+	totalCount := len(a.hosts)
+	for _, h := range a.hosts {
+		if h.Online {
+			onlineCount++
+		}
+	}
+	hb := a.wanHeartbeat
+	a.mu.Unlock()
+
+	wanText := "檢查中"
+	if hb.CheckedAt > 0 {
+		if hb.Online {
+			wanText = fmt.Sprintf("正常 %.0fms", hb.RTTMs)
+		} else {
+			wanText = "中斷"
+		}
+	}
+	summary := fmt.Sprintf("外網：%s · 裝置：%d/%d", wanText, onlineCount, totalCount)
+	if a.trayStatusItem != nil {
+		a.trayStatusItem.SetLabel(summary)
+	}
+	if a.tray != nil {
+		a.tray.SetTooltip("LAN Radar — " + summary)
+	}
+}
+
+// ShowMainWindow reveals and focuses the main application window.
+func (a *App) ShowMainWindow() {
+	if a.mainWin == nil {
+		return
+	}
+	a.mainWin.UnMinimise()
+	a.mainWin.Show()
+	a.mainWin.Focus()
+}
+
+// ToggleMainWindow toggles the main window between visible and hidden in the system tray.
+func (a *App) ToggleMainWindow() {
+	if a.mainWin == nil {
+		return
+	}
+	if a.mainWin.IsVisible() && !a.mainWin.IsMinimised() {
+		a.saveWindowState()
+		a.mainWin.Hide()
+		return
+	}
+	a.ShowMainWindow()
+}
+
+// ShowMiniWindow reveals and focuses the floating mini-monitor window.
+func (a *App) ShowMiniWindow() {
+	if a.miniWin == nil {
+		return
+	}
+	a.miniRestoreOnce.Do(a.restoreMiniWindowState)
+	a.miniWin.Show()
+	a.miniWin.Focus()
+}
+
+// HideMiniWindow persists state and hides the floating mini-monitor window.
+func (a *App) HideMiniWindow() {
+	if a.miniWin == nil {
+		return
+	}
+	a.saveMiniWindowState()
+	a.miniWin.Hide()
+}
+
+// ToggleMiniWindow toggles visibility of the floating mini-monitor window.
+func (a *App) ToggleMiniWindow() {
+	if a.miniWin == nil {
+		return
+	}
+	if a.miniWin.IsVisible() {
+		a.HideMiniWindow()
+		return
+	}
+	a.ShowMiniWindow()
+}
+
+// GetMiniAlwaysOnTop returns whether the floating mini-monitor stays above other windows.
+func (a *App) GetMiniAlwaysOnTop() bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.miniAlwaysOnTop
+}
+
+// SetMiniAlwaysOnTop updates and persists the always-on-top setting for the mini-monitor.
+func (a *App) SetMiniAlwaysOnTop(onTop bool) bool {
+	a.mu.Lock()
+	a.miniAlwaysOnTop = onTop
+	a.mu.Unlock()
+	if a.miniWin != nil {
+		a.miniWin.SetAlwaysOnTop(onTop)
+	}
+	a.saveMiniWindowState()
+	a.emitEvent("mini:always_on_top", onTop)
+	return onTop
 }
 
 // QuitApp bypasses CloseToBackground and exits the application cleanly.
@@ -219,13 +415,15 @@ func (a *App) QuitApp() {
 	a.mu.Lock()
 	a.forceQuit = true
 	a.mu.Unlock()
-	if a.ctx != nil {
-		runtime.Quit(a.ctx)
+	a.saveWindowState()
+	a.saveMiniWindowState()
+	if a.wailsApp != nil {
+		a.wailsApp.Quit()
 	}
 }
 
-// shutdown cleans up active scans, live pings, WAN heartbeat, scheduler, and SQLite.
-func (a *App) shutdown(ctx context.Context) {
+// ServiceShutdown cleans up active scans, live pings, WAN heartbeat, scheduler, and SQLite.
+func (a *App) ServiceShutdown() error {
 	a.StopScan()
 	a.StopLivePing()
 	a.StopWANPing()
@@ -238,11 +436,12 @@ func (a *App) shutdown(ctx context.Context) {
 	if a.store != nil {
 		_ = a.store.Close()
 	}
+	return nil
 }
 
 func (a *App) emitEvent(name string, data interface{}) {
-	if a.ctx != nil {
-		runtime.EventsEmit(a.ctx, name, data)
+	if a.wailsApp != nil {
+		a.wailsApp.Event.Emit(name, data)
 	}
 }
 
@@ -505,6 +704,7 @@ func (a *App) StartScan(cidr, portPreset, customPorts string) error {
 
 		a.emitEvent("hosts:updated", merged)
 		a.emitEvent("summary:updated", a.GetSummary())
+		a.updateTrayStatus()
 
 		if len(alerts) > 0 {
 			a.emitEvent("alerts:new", alerts)
@@ -742,8 +942,8 @@ func (a *App) OpenWebURL(rawURL string) error {
 	if !strings.HasPrefix(u, "http://") && !strings.HasPrefix(u, "https://") {
 		return fmt.Errorf("僅允許開啟 http:// 或 https:// 網址")
 	}
-	if a.ctx != nil {
-		runtime.BrowserOpenURL(a.ctx, u)
+	if a.wailsApp != nil {
+		return a.wailsApp.Browser.OpenURL(u)
 	}
 	return nil
 }
@@ -887,10 +1087,16 @@ func (a *App) SaveReportToFile(format string) (string, error) {
 	}
 	ext := strings.ToLower(strings.TrimSpace(format))
 	defaultName := fmt.Sprintf("lan-radar-%s.%s", time.Now().Format("20060102-150405"), ext)
-	path, err := runtime.SaveFileDialog(a.ctx, runtime.SaveDialogOptions{
-		DefaultFilename: defaultName,
-		Title:           "匯出內網掃描報表",
-	})
+	if a.wailsApp == nil {
+		return "", fmt.Errorf("視窗尚未就緒")
+	}
+	dlg := a.wailsApp.Dialog.SaveFile().
+		SetFilename(defaultName).
+		SetMessage("匯出內網掃描報表")
+	if a.mainWin != nil {
+		dlg.AttachToWindow(a.mainWin)
+	}
+	path, err := dlg.PromptForSingleSelection()
 	if err != nil || path == "" {
 		return "", err
 	}
@@ -1167,10 +1373,16 @@ func (a *App) GenerateDiagnosticReport() string {
 func (a *App) SaveDiagnosticReportToFile() (string, error) {
 	md := a.GenerateDiagnosticReport()
 	defaultName := fmt.Sprintf("lan-radar-diagnostics-%s.md", time.Now().Format("20060102-150405"))
-	path, err := runtime.SaveFileDialog(a.ctx, runtime.SaveDialogOptions{
-		DefaultFilename: defaultName,
-		Title:           "匯出完整網路排障診斷報告",
-	})
+	if a.wailsApp == nil {
+		return "", fmt.Errorf("視窗尚未就緒")
+	}
+	dlg := a.wailsApp.Dialog.SaveFile().
+		SetFilename(defaultName).
+		SetMessage("匯出完整網路排障診斷報告")
+	if a.mainWin != nil {
+		dlg.AttachToWindow(a.mainWin)
+	}
+	path, err := dlg.PromptForSingleSelection()
 	if err != nil || path == "" {
 		return "", err
 	}

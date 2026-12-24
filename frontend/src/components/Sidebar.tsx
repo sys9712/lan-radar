@@ -1,4 +1,4 @@
-import { Bell, Globe, Grid, Monitor, Network, Power, Settings, Wrench } from 'lucide-react';
+import { Bell, Globe, Grid, Monitor, Network, PictureInPicture2, Power, Settings, Wrench } from 'lucide-react';
 import type { NavTab, WanHeartbeat } from '../types/lan';
 
 interface SidebarProps {
@@ -8,6 +8,7 @@ interface SidebarProps {
   wanHeartbeat: WanHeartbeat | null;
   closeToBackground: boolean;
   onSelectTab: (tab: NavTab) => void;
+  onToggleMini: () => void;
   onQuitApp: () => void;
 }
 
@@ -18,6 +19,7 @@ export function Sidebar({
   wanHeartbeat,
   closeToBackground,
   onSelectTab,
+  onToggleMini,
   onQuitApp,
 }: SidebarProps) {
   const items: Array<{ id: NavTab; label: string; icon: typeof Monitor; badge?: number }> = [
@@ -99,6 +101,16 @@ export function Sidebar({
           上次掃描：<span className="tabular-mono">{lastScanText}</span>
         </div>
         <div style={{ opacity: 0.75 }}>快捷鍵：Ctrl+K 搜尋 · ↑↓/Enter 選取 · Ctrl+R 掃描</div>
+
+        <button
+          type="button"
+          className="sidebar-mini-btn"
+          onClick={onToggleMini}
+          title="開啟／隱藏浮動監控小視窗"
+        >
+          <PictureInPicture2 size={12} />
+          <span>浮動監控小視窗</span>
+        </button>
 
         {closeToBackground && (
           <button

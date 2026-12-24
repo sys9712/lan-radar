@@ -173,6 +173,14 @@ type WindowState struct {
 	Maximised bool `json:"maximised"`
 }
 
+// MiniWindowState persists the floating mini-monitor window position and always-on-top flag.
+type MiniWindowState struct {
+	X           int  `json:"x"`
+	Y           int  `json:"y"`
+	HasPos      bool `json:"hasPos"`
+	AlwaysOnTop bool `json:"alwaysOnTop"`
+}
+
 // DefaultScanConfig returns sensible defaults for a /24 LAN.
 func DefaultScanConfig() ScanConfig {
 	return ScanConfig{
@@ -183,7 +191,7 @@ func DefaultScanConfig() ScanConfig {
 		TimeoutMs:         800,
 		AutoIntervalMin:   0,
 		ScanOnStartup:     true,
-		CloseToBackground: false,
+		CloseToBackground: true,
 		LaunchAtLogin:     false,
 		EnableOSNotify:    true,
 		NotifyNewDevice:   true,

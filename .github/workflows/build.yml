@@ -26,14 +26,14 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
         with:
-          go-version: "1.24"
+          go-version: "1.26"
       - run: mkdir -p frontend/dist && touch frontend/dist/.gitkeep
-      - run: go test -v ./internal/...
+      - run: go test -race -v ./internal/...
       - id: set-matrix
         run: |
-          WIN='{"os":"windows-latest","platform":"windows/amd64","artifact_name":"lan-radar-windows-amd64","tags":""}'
-          MAC='{"os":"macos-latest","platform":"darwin/universal","artifact_name":"lan-radar-macos-universal","tags":""}'
-          LIN='{"os":"ubuntu-24.04","platform":"linux/amd64","artifact_name":"lan-radar-linux-amd64","tags":"-tags webkit2_41"}'
+          WIN='{"os":"windows-latest","artifact_name":"lan-radar-windows-amd64","output":"build/bin/lan-radar.exe","ldflags":"-w -s -H windowsgui"}'
+          MAC='{"os":"macos-latest","artifact_name":"lan-radar-macos-arm64","output":"build/bin/lan-radar","ldflags":"-w -s"}'
+          LIN='{"os":"ubuntu-24.04","artifact_name":"lan-radar-linux-amd64","output":"build/bin/lan-radar","ldflags":"-w -s"}'
           case "${{ inputs.platform || 'all' }}" in
             windows) MATRIX="[$WIN]" ;;
             macos)   MATRIX="[$MAC]" ;;
@@ -55,23 +55,32 @@ jobs:
 
       - uses: actions/setup-go@v5
         with:
-          go-version: "1.24"
+          go-version: "1.26"
 
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
 
-      - name: Install Linux GTK/WebKit dependencies
+      - name: Install Linux GTK4/WebKitGTK 6.0 dependencies
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y libgtk-3-dev libwebkit2gtk-4.1-dev pkg-config
+          sudo apt-get install -y libgtk-4-dev libwebkitgtk-6.0-dev pkg-config
 
-      - name: Install Wails CLI
-        run: go install github.com/wailsapp/wails/v2/cmd/wails@latest
+      - name: Install Wails v3 CLI
+        run: go install github.com/wailsapp/wails/v3/cmd/wails3@v3.2.0
 
-      - name: Build Desktop App
-        run: wails build -platform ${{ matrix.platform }} ${{ matrix.tags }}
+      - name: Build Frontend
+        working-directory: frontend
+        run: |
+          npm ci
+          npm test
+          npm run build
+
+      - name: Build Wails v3 Desktop App
+        run: |
+          mkdir -p build/bin
+          go build -tags production -ldflags="${{ matrix.ldflags }}" -o "${{ matrix.output }}" .
 
       - name: Upload Build Artifact
         uses: actions/upload-artifact@v4

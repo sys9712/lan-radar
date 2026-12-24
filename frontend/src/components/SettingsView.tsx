@@ -78,7 +78,7 @@ export function SettingsView({
           </label>
 
           <label className="toggle-row">
-            <span>關閉視窗時最小化並繼續背景監控（不結束程式）</span>
+            <span>關閉視窗時隱藏至系統列並繼續背景監控</span>
             <input
               type="checkbox"
               checked={draft.closeToBackground}
@@ -96,7 +96,7 @@ export function SettingsView({
           </label>
 
           <p style={{ margin: 0, fontSize: '12px', color: 'var(--text-secondary)', lineHeight: 1.5 }}>
-            提示：開啟背景監控後，關閉視窗會最小化至工作列 / Dock 並維持定時掃描（完整系統列圖示待升級 Wails v3）。若需完全關閉，請使用下方按鈕。
+            提示：開啟後關閉主視窗會隱藏至系統列並維持定時掃描；左鍵點系統列圖示切換顯示，右鍵可開啟浮動監控小視窗或完全結束程式。
           </p>
           <div>
             <button

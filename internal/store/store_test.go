@@ -111,4 +111,19 @@ func TestWindowStateAndConfigDefaults(t *testing.T) {
 	if err != nil || cfg2.ScanOnStartup {
 		t.Fatalf("expected ScanOnStartup=false to persist, got %+v err=%v", cfg2, err)
 	}
+	if !cfg.CloseToBackground {
+		t.Fatalf("expected legacy config to default CloseToBackground=true")
+	}
+
+	if _, found, err := st.LoadMiniWindowState(); err != nil || found {
+		t.Fatalf("expected no initial mini window state, got found=%v err=%v", found, err)
+	}
+	wantMini := model.MiniWindowState{X: 1500, Y: 40, HasPos: true, AlwaysOnTop: true}
+	if err := st.SaveMiniWindowState(wantMini); err != nil {
+		t.Fatalf("SaveMiniWindowState failed: %v", err)
+	}
+	gotMini, found, err := st.LoadMiniWindowState()
+	if err != nil || !found || gotMini != wantMini {
+		t.Fatalf("LoadMiniWindowState mismatch: got=%+v found=%v err=%v want=%+v", gotMini, found, err, wantMini)
+	}
 }

@@ -504,6 +504,39 @@ func (s *Store) SaveWindowState(ws model.WindowState) error {
 	return err
 }
 
+// LoadMiniWindowState loads persisted floating mini-monitor state from settings.
+func (s *Store) LoadMiniWindowState() (model.MiniWindowState, bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	var raw string
+	err := s.db.QueryRow(`SELECT value FROM settings WHERE key = 'mini_window_state'`).Scan(&raw)
+	if err == sql.ErrNoRows {
+		return model.MiniWindowState{}, false, nil
+	}
+	if err != nil {
+		return model.MiniWindowState{}, false, err
+	}
+	var ms model.MiniWindowState
+	if err := json.Unmarshal([]byte(raw), &ms); err != nil {
+		return model.MiniWindowState{}, false, nil
+	}
+	return ms, true, nil
+}
+
+// SaveMiniWindowState persists floating mini-monitor position and always-on-top flag.
+func (s *Store) SaveMiniWindowState(ms model.MiniWindowState) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	raw, err := json.Marshal(ms)
+	if err != nil {
+		return err
+	}
+	_, err = s.db.Exec(`INSERT INTO settings (key, value) VALUES ('mini_window_state', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value`, string(raw))
+	return err
+}
+
 // ExportCSV formats hosts into a UTF-8 CSV report.
 func ExportCSV(hosts []model.Host) (string, error) {
 	var buf bytes.Buffer

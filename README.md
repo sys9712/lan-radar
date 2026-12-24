@@ -1,6 +1,6 @@
 # LAN Radar — 跨平台內網網路掃描與狀態監控工具
 
-**LAN Radar** 是一款採用 **Wails v2 (Go + React/TypeScript)** 打造的跨平台桌面 GUI 應用程式（支援 Windows / macOS / Linux），內建純 Go 非同步掃描引擎，**無需安裝 Nmap、無需管理員權限、Windows 免裝 Npcap**，開箱即可全面掌握內網主機狀態。
+**LAN Radar** 是一款採用 **Wails v3 (Go + React/TypeScript)** 打造的跨平台桌面 GUI 應用程式（支援 Windows / macOS / Linux），內建純 Go 非同步掃描引擎，**無需安裝 Nmap、無需管理員權限、Windows 免裝 Npcap**，開箱即可全面掌握內網主機狀態。
 
 ## 核心功能
 
@@ -9,33 +9,35 @@
 - **兩段式 Port 掃描與服務識別**：全網掃描自動對在線主機掃描 Top 25 常用 Port，抓取 HTTP 網頁 `<title>` 與 HTTPS TLS 憑證 CN / 到期日；點擊主機詳情可一鍵進行單機深度掃描（Top 100 或自訂區間），並可於「Port 與服務總覽」依埠號反查全內網服務。
 - **網路地圖視覺化**：提供 **254 格 IP 網段佔用矩陣**（一眼看穿 `.1–.254` 空閒/佔用/高延遲/陌生設備）與 **互動式星狀拓撲圖** 一鍵切換。
 - **網管快捷操作與診斷**：支援一鍵開啟 Web 管理頁、**Wake-on-LAN (WoL) 遠端開機**、單機 **每秒即時連續 Ping 診斷**，以及一鍵複製 SSH / RDP / SMB 連線指令。
+- **系統列常駐與浮動監控小視窗**：支援原生系統列圖示（左鍵切換主視窗顯示，右鍵快速掃描／查看狀態／開啟浮動監控／結束程式），以及可置頂並記住位置的精簡浮動監控小視窗。
 - **可信任白名單與變動告警**：以 MAC 為主鍵追蹤裝置與自訂備註，支援一鍵信任白名單與陌生設備高亮警示；定時自動掃描可偵測 `NEW_DEVICE`、`IP_CHANGED`、`HOST_OFFLINE`、`HOST_ONLINE`、`PORT_OPENED`、`PORT_CLOSED` 並透過程式內與 OS 原生桌面通知提醒。
 - **報表匯出**：一鍵匯出 CSV / JSON 內網資產與狀態報表。
 
 ## 本機開發與建置
 
 ### 前置需求
-- Go 1.24+
+- Go 1.26+
 - Node.js 22+
-- Wails CLI：`go install github.com/wailsapp/wails/v2/cmd/wails@latest`
-- Linux 需額外安裝：`sudo apt-get install libgtk-3-dev libwebkit2gtk-4.1-dev pkg-config`
+- Wails v3 CLI：`go install github.com/wailsapp/wails/v3/cmd/wails3@v3.2.0`
+- Linux 需額外安裝：`sudo apt-get install libgtk-4-dev libwebkitgtk-6.0-dev pkg-config`
 
-### 啟動開發模式
+### 產生綁定與建置
 ```bash
-wails dev
-```
+# 重新產生前端 TypeScript bindings
+wails3 generate bindings -ts -d frontend/bindings
 
-### 建置執行檔
-```bash
-# Windows / macOS
-wails build
+# 建置前端
+cd frontend && npm ci && npm run build && cd ..
 
-# Ubuntu 24.04 (WebKit2GTK 4.1)
-wails build -tags webkit2_41
+# 建置正式執行檔（Linux / macOS）
+go build -tags production -ldflags="-w -s" -o build/bin/lan-radar .
+
+# Windows
+go build -tags production -ldflags="-w -s -H windowsgui" -o build/bin/lan-radar.exe .
 ```
 
 ### 執行測試
 ```bash
-go test -v ./internal/...
-cd frontend && npm run build
+go test -race -v ./...
+cd frontend && npm test && npm run build
 ```
