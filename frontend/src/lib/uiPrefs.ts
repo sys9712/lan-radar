@@ -1,5 +1,4 @@
-import type { DeviceType, NavTab } from '../types/lan';
-import type { DeviceFilter, SortDir, SortKey } from '../components/DeviceTable';
+import type { DeviceFilter, DeviceType, NavTab, SortDir, SortKey } from '../types/lan';
 
 const STORAGE_KEY = 'lan-radar:ui-prefs:v1';
 

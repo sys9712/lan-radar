@@ -9,7 +9,15 @@ import {
   ShieldCheck,
   Trash2,
 } from 'lucide-react';
-import type { AlertEvent, DeviceType, Host, VLANProfile } from '../types/lan';
+import type {
+  AlertEvent,
+  DeviceFilter,
+  DeviceType,
+  Host,
+  SortDir,
+  SortKey,
+  VLANProfile,
+} from '../types/lan';
 import {
   DEVICE_TYPE_META,
   DEVICE_TYPE_OPTIONS,
@@ -23,16 +31,7 @@ import { findMatchingVLAN } from '../lib/vlanMatch';
 import { CustomSelect, type SelectOption } from './CustomSelect';
 import { Sparkline } from './Sparkline';
 
-export type DeviceFilter =
-  | 'all'
-  | 'online'
-  | 'offline'
-  | 'pinned'
-  | 'recent'
-  | 'ports'
-  | 'untrusted';
-export type SortKey = 'status' | 'type' | 'ip' | 'name' | 'rtt' | 'uptime' | 'ports' | 'lastSeen';
-export type SortDir = 'asc' | 'desc';
+export type { DeviceFilter, SortDir, SortKey };
 
 interface DeviceTableProps {
   hosts: Host[];

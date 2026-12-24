@@ -82,7 +82,9 @@ func main() {
 	})
 	trayMenu.Add("立即掃描內網").OnClick(func(_ *application.Context) {
 		cfg := app.GetConfig()
-		_ = app.StartScan(cfg.CIDR, cfg.PortPreset, cfg.CustomPorts)
+		if err := app.StartScan(cfg.CIDR, cfg.PortPreset, cfg.CustomPorts); err != nil {
+			app.emitEvent("scan:error", err.Error())
+		}
 	})
 	trayMenu.AddSeparator()
 	statusItem := trayMenu.Add("外網：檢查中 · 裝置：—")

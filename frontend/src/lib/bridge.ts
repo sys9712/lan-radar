@@ -29,7 +29,10 @@ import type {
 } from '../types/lan';
 
 export function isWailsRuntime(): boolean {
-  return typeof window !== 'undefined' && typeof (window as { _wails?: { invoke?: unknown } })._wails?.invoke === 'function';
+  return (
+    typeof window !== 'undefined' &&
+    typeof (window as { _wails?: { invoke?: unknown } })._wails?.invoke === 'function'
+  );
 }
 
 function onEvent<T>(eventName: string, cb: (data: T) => void): () => void {
@@ -40,23 +43,23 @@ function onEvent<T>(eventName: string, cb: (data: T) => void): () => void {
 
 export const api = {
   async getInterfaces(): Promise<NetworkInterface[]> {
-    return ((await AppBinding.GetInterfaces()) ?? []) as unknown as NetworkInterface[];
+    return (await AppBinding.GetInterfaces()) ?? [];
   },
 
   async getHosts(): Promise<Host[]> {
-    return ((await AppBinding.GetHosts()) ?? []) as unknown as Host[];
+    return ((await AppBinding.GetHosts()) ?? []) as Host[];
   },
 
   async getSummary(): Promise<DashboardSummary> {
-    return (await AppBinding.GetSummary()) as unknown as DashboardSummary;
+    return await AppBinding.GetSummary();
   },
 
   async getConfig(): Promise<ScanConfig> {
-    return (await AppBinding.GetConfig()) as unknown as ScanConfig;
+    return (await AppBinding.GetConfig()) as ScanConfig;
   },
 
   async saveConfig(cfg: ScanConfig): Promise<ScanConfig> {
-    return (await AppBinding.SaveConfig(cfg as unknown as Parameters<typeof AppBinding.SaveConfig>[0])) as unknown as ScanConfig;
+    return (await AppBinding.SaveConfig(cfg)) as ScanConfig;
   },
 
   async startScan(cidr: string, portPreset: string, customPorts: string): Promise<void> {
@@ -68,7 +71,7 @@ export const api = {
   },
 
   async deepScanHost(hostID: string, preset: string, customPorts: string): Promise<Host | null> {
-    return (await AppBinding.DeepScanHost(hostID, preset, customPorts)) as unknown as Host;
+    return (await AppBinding.DeepScanHost(hostID, preset, customPorts)) as Host;
   },
 
   async updateHostMeta(
@@ -86,11 +89,11 @@ export const api = {
       customDeviceType,
       trusted,
       pinned
-    )) as unknown as Host;
+    )) as Host;
   },
 
   async toggleHostPin(hostID: string): Promise<Host | null> {
-    return (await AppBinding.ToggleHostPin(hostID)) as unknown as Host;
+    return (await AppBinding.ToggleHostPin(hostID)) as Host;
   },
 
   async trustAllHosts(): Promise<void> {
@@ -102,7 +105,7 @@ export const api = {
   },
 
   async runTraceroute(hostID: string): Promise<TracerouteHop[]> {
-    return ((await AppBinding.RunTraceroute(hostID)) ?? []) as unknown as TracerouteHop[];
+    return (await AppBinding.RunTraceroute(hostID)) ?? [];
   },
 
   async testWebhook(webhookURL: string): Promise<void> {
@@ -130,7 +133,7 @@ export const api = {
   },
 
   async getAlerts(): Promise<AlertEvent[]> {
-    return ((await AppBinding.GetAlerts()) ?? []) as unknown as AlertEvent[];
+    return ((await AppBinding.GetAlerts()) ?? []) as AlertEvent[];
   },
 
   async markAlertRead(alertID: string): Promise<void> {
@@ -182,19 +185,19 @@ export const api = {
   },
 
   async getWANHeartbeat(): Promise<WanHeartbeat> {
-    return (await AppBinding.GetWANHeartbeat()) as unknown as WanHeartbeat;
+    return await AppBinding.GetWANHeartbeat();
   },
 
   async refreshWANHeartbeat(): Promise<WanHeartbeat> {
-    return (await AppBinding.RefreshWANHeartbeat()) as unknown as WanHeartbeat;
+    return await AppBinding.RefreshWANHeartbeat();
   },
 
   async getWANInfo(): Promise<WanPublicIPInfo> {
-    return (await AppBinding.GetWANInfo()) as unknown as WanPublicIPInfo;
+    return await AppBinding.GetWANInfo();
   },
 
   async runWANHealthCheck(): Promise<WanHealthCheckResult> {
-    return (await AppBinding.RunWANHealthCheck()) as unknown as WanHealthCheckResult;
+    return (await AppBinding.RunWANHealthCheck()) as WanHealthCheckResult;
   },
 
   async startWANPing(targets: string[]): Promise<void> {
@@ -206,15 +209,15 @@ export const api = {
   },
 
   async runWANTraceroute(target: string): Promise<WanTracerouteHop[]> {
-    return ((await AppBinding.RunWANTraceroute(target)) ?? []) as unknown as WanTracerouteHop[];
+    return (await AppBinding.RunWANTraceroute(target)) ?? [];
   },
 
   async runWANDNSLookup(domain: string, recordType: string, server: string): Promise<WanDNSResult> {
-    return (await AppBinding.RunWANDNSLookup(domain, recordType, server)) as unknown as WanDNSResult;
+    return await AppBinding.RunWANDNSLookup(domain, recordType, server);
   },
 
   async runWANEndpointProbe(target: string, port: number): Promise<WanProbeResult> {
-    return (await AppBinding.RunWANEndpointProbe(target, port)) as unknown as WanProbeResult;
+    return await AppBinding.RunWANEndpointProbe(target, port);
   },
 
   onWANHeartbeat(cb: (hb: WanHeartbeat) => void): () => void {
@@ -226,11 +229,11 @@ export const api = {
   },
 
   async getVLANs(): Promise<VLANProfile[]> {
-    return ((await AppBinding.GetVLANs()) ?? []) as unknown as VLANProfile[];
+    return (await AppBinding.GetVLANs()) ?? [];
   },
 
   async saveVLAN(v: VLANProfile): Promise<VLANProfile> {
-    return (await AppBinding.SaveVLAN(v as unknown as Parameters<typeof AppBinding.SaveVLAN>[0])) as unknown as VLANProfile;
+    return await AppBinding.SaveVLAN(v);
   },
 
   async deleteVLAN(id: string): Promise<void> {
@@ -238,43 +241,43 @@ export const api = {
   },
 
   async detectLocalVLANs(): Promise<LocalVLANInterface[]> {
-    return ((await AppBinding.DetectLocalVLANs()) ?? []) as unknown as LocalVLANInterface[];
+    return (await AppBinding.DetectLocalVLANs()) ?? [];
   },
 
   async testVLANReachability(): Promise<VLANReachability[]> {
-    return ((await AppBinding.TestVLANReachability()) ?? []) as unknown as VLANReachability[];
+    return ((await AppBinding.TestVLANReachability()) ?? []) as VLANReachability[];
   },
 
   async getLocalInterfacesDetail(): Promise<InterfaceDetail[]> {
-    return ((await AppBinding.GetLocalInterfacesDetail()) ?? []) as unknown as InterfaceDetail[];
+    return (await AppBinding.GetLocalInterfacesDetail()) ?? [];
   },
 
   async getRoutingTable(): Promise<RouteEntry[]> {
-    return ((await AppBinding.GetRoutingTable()) ?? []) as unknown as RouteEntry[];
+    return (await AppBinding.GetRoutingTable()) ?? [];
   },
 
   async getARPTableEntries(): Promise<ARPEntry[]> {
-    return ((await AppBinding.GetARPTableEntries()) ?? []) as unknown as ARPEntry[];
+    return (await AppBinding.GetARPTableEntries()) ?? [];
   },
 
   async getLocalListeningPorts(): Promise<ListeningPort[]> {
-    return ((await AppBinding.GetLocalListeningPorts()) ?? []) as unknown as ListeningPort[];
+    return (await AppBinding.GetLocalListeningPorts()) ?? [];
   },
 
   async calculateSubnet(cidr: string): Promise<SubnetInfo> {
-    return (await AppBinding.CalculateSubnet(cidr)) as unknown as SubnetInfo;
+    return await AppBinding.CalculateSubnet(cidr);
   },
 
   async splitSubnet(cidr: string, newPrefix: number): Promise<SubnetInfo[]> {
-    return ((await AppBinding.SplitSubnet(cidr, newPrefix)) ?? []) as unknown as SubnetInfo[];
+    return (await AppBinding.SplitSubnet(cidr, newPrefix)) ?? [];
   },
 
   async probePathMTU(target: string): Promise<MTUResult> {
-    return (await AppBinding.ProbePathMTU(target)) as unknown as MTUResult;
+    return await AppBinding.ProbePathMTU(target);
   },
 
   async runSpeedTest(sizeMB: number): Promise<SpeedTestResult> {
-    return (await AppBinding.RunSpeedTest(sizeMB)) as unknown as SpeedTestResult;
+    return await AppBinding.RunSpeedTest(sizeMB);
   },
 
   async generateDiagnosticReport(): Promise<string> {

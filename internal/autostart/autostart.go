@@ -68,8 +68,7 @@ func FormatWindowsRunValue(exePath string) string {
 	return fmt.Sprintf(`"%s"`, exePath)
 }
 
-func setLinuxDesktopFile(autostartDir, exePath string, enabled bool) error {
-	path := filepath.Join(autostartDir, LinuxDesktopFile)
+func writeOrRemoveFile(path, content string, enabled bool) error {
 	if !enabled {
 		err := os.Remove(path)
 		if errors.Is(err, os.ErrNotExist) {
@@ -77,25 +76,18 @@ func setLinuxDesktopFile(autostartDir, exePath string, enabled bool) error {
 		}
 		return err
 	}
-	if err := os.MkdirAll(autostartDir, 0o755); err != nil {
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return err
 	}
-	return os.WriteFile(path, []byte(FormatLinuxDesktopEntry(exePath)), 0o644)
+	return os.WriteFile(path, []byte(content), 0o644)
+}
+
+func setLinuxDesktopFile(autostartDir, exePath string, enabled bool) error {
+	return writeOrRemoveFile(filepath.Join(autostartDir, LinuxDesktopFile), FormatLinuxDesktopEntry(exePath), enabled)
 }
 
 func setMacPlistFile(launchAgentsDir, exePath string, enabled bool) error {
-	path := filepath.Join(launchAgentsDir, MacPlistFile)
-	if !enabled {
-		err := os.Remove(path)
-		if errors.Is(err, os.ErrNotExist) {
-			return nil
-		}
-		return err
-	}
-	if err := os.MkdirAll(launchAgentsDir, 0o755); err != nil {
-		return err
-	}
-	return os.WriteFile(path, []byte(FormatMacLaunchAgentPlist(exePath)), 0o644)
+	return writeOrRemoveFile(filepath.Join(launchAgentsDir, MacPlistFile), FormatMacLaunchAgentPlist(exePath), enabled)
 }
 
 // SetEnabled enables or disables launching the current executable at user login.

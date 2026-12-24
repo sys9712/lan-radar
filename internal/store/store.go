@@ -470,71 +470,57 @@ func (s *Store) SaveConfig(cfg model.ScanConfig) error {
 	return err
 }
 
-// LoadWindowState loads persisted window geometry from settings.
-// Returns (zero, false, nil) if unset or corrupt.
-func (s *Store) LoadWindowState() (model.WindowState, bool, error) {
+func loadSettingJSON[T any](s *Store, key string) (T, bool, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
+	var zero T
 	var raw string
-	err := s.db.QueryRow(`SELECT value FROM settings WHERE key = 'window_state'`).Scan(&raw)
+	err := s.db.QueryRow(`SELECT value FROM settings WHERE key = ?`, key).Scan(&raw)
 	if err == sql.ErrNoRows {
-		return model.WindowState{}, false, nil
+		return zero, false, nil
 	}
 	if err != nil {
-		return model.WindowState{}, false, err
+		return zero, false, err
 	}
-	var ws model.WindowState
-	if err := json.Unmarshal([]byte(raw), &ws); err != nil {
-		return model.WindowState{}, false, nil
+	var val T
+	if err := json.Unmarshal([]byte(raw), &val); err != nil {
+		return zero, false, nil
 	}
-	return ws, true, nil
+	return val, true, nil
+}
+
+func saveSettingJSON[T any](s *Store, key string, val T) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	raw, err := json.Marshal(val)
+	if err != nil {
+		return err
+	}
+	_, err = s.db.Exec(`INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value`, key, string(raw))
+	return err
+}
+
+// LoadWindowState loads persisted window geometry from settings.
+// Returns (zero, false, nil) if unset or corrupt.
+func (s *Store) LoadWindowState() (model.WindowState, bool, error) {
+	return loadSettingJSON[model.WindowState](s, "window_state")
 }
 
 // SaveWindowState persists window geometry separately from scan_config.
 func (s *Store) SaveWindowState(ws model.WindowState) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-
-	raw, err := json.Marshal(ws)
-	if err != nil {
-		return err
-	}
-	_, err = s.db.Exec(`INSERT INTO settings (key, value) VALUES ('window_state', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value`, string(raw))
-	return err
+	return saveSettingJSON(s, "window_state", ws)
 }
 
 // LoadMiniWindowState loads persisted floating mini-monitor state from settings.
 func (s *Store) LoadMiniWindowState() (model.MiniWindowState, bool, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-
-	var raw string
-	err := s.db.QueryRow(`SELECT value FROM settings WHERE key = 'mini_window_state'`).Scan(&raw)
-	if err == sql.ErrNoRows {
-		return model.MiniWindowState{}, false, nil
-	}
-	if err != nil {
-		return model.MiniWindowState{}, false, err
-	}
-	var ms model.MiniWindowState
-	if err := json.Unmarshal([]byte(raw), &ms); err != nil {
-		return model.MiniWindowState{}, false, nil
-	}
-	return ms, true, nil
+	return loadSettingJSON[model.MiniWindowState](s, "mini_window_state")
 }
 
 // SaveMiniWindowState persists floating mini-monitor position and always-on-top flag.
 func (s *Store) SaveMiniWindowState(ms model.MiniWindowState) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-
-	raw, err := json.Marshal(ms)
-	if err != nil {
-		return err
-	}
-	_, err = s.db.Exec(`INSERT INTO settings (key, value) VALUES ('mini_window_state', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value`, string(raw))
-	return err
+	return saveSettingJSON(s, "mini_window_state", ms)
 }
 
 // ExportCSV formats hosts into a UTF-8 CSV report.

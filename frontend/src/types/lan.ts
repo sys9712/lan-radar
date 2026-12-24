@@ -320,3 +320,15 @@ export interface SpeedTestResult {
 }
 
 export type NavTab = 'devices' | 'map' | 'ports' | 'alerts' | 'wan' | 'toolbox' | 'settings';
+
+export type DeviceFilter =
+  | 'all'
+  | 'online'
+  | 'offline'
+  | 'pinned'
+  | 'recent'
+  | 'ports'
+  | 'untrusted';
+
+export type SortKey = 'status' | 'type' | 'ip' | 'name' | 'rtt' | 'uptime' | 'ports' | 'lastSeen';
+export type SortDir = 'asc' | 'desc';

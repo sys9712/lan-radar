@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Bell, Maximize2, Pin, Play, Square } from 'lucide-react';
 import { api } from '../lib/bridge';
+import { loadUIPrefs } from '../lib/uiPrefs';
 import type { DashboardSummary, Host, ScanProgress, WanHeartbeat } from '../types/lan';
 
 const IDLE_PROGRESS: ScanProgress = {
@@ -19,6 +20,16 @@ export function MiniMonitor() {
   const [wan, setWan] = useState<WanHeartbeat | null>(null);
   const [progress, setProgress] = useState<ScanProgress>(IDLE_PROGRESS);
   const [alwaysOnTop, setAlwaysOnTop] = useState(false);
+
+  useEffect(() => {
+    const applyTheme = () => {
+      document.documentElement.setAttribute('data-theme', loadUIPrefs().theme);
+    };
+    applyTheme();
+    const onStorage = () => applyTheme();
+    window.addEventListener('storage', onStorage);
+    return () => window.removeEventListener('storage', onStorage);
+  }, []);
 
   useEffect(() => {
     let active = true;
@@ -146,7 +157,7 @@ export function MiniMonitor() {
           <div className="mini-empty">尚未釘選主機，請在主視窗點選圖釘。</div>
         ) : (
           <div className="mini-rows">
-            {pinnedHosts.slice(0, 6).map((h) => (
+            {pinnedHosts.map((h) => (
               <div key={h.id} className="mini-row" title={h.ip}>
                 <span className={`status-dot ${h.online ? 'online' : 'offline'}`} />
                 <span className="mini-row-name">{h.customName || h.hostname || h.ip}</span>

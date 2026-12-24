@@ -100,7 +100,9 @@ func (a *App) attachTray(tray *application.SystemTray, statusItem *application.M
 
 // ServiceStartup is called by Wails v3 when the application starts.
 func (a *App) ServiceStartup(ctx context.Context, _ application.ServiceOptions) error {
+	a.mu.Lock()
 	a.ctx = ctx
+	a.mu.Unlock()
 
 	var dbErr error
 	dbPath, err := store.DefaultDBPath()
@@ -112,16 +114,18 @@ func (a *App) ServiceStartup(ctx context.Context, _ application.ServiceOptions) 
 			dbErr = openErr
 		} else {
 			a.store = st
-			if cfg, err := st.LoadConfig(); err == nil {
-				a.config = cfg
-			} else {
-				a.config = model.DefaultScanConfig()
+			cfg := model.DefaultScanConfig()
+			if loaded, err := st.LoadConfig(); err == nil {
+				cfg = loaded
 			}
+			a.mu.Lock()
+			a.config = cfg
 			if list, err := st.LoadHosts(); err == nil {
 				for _, h := range list {
 					a.hosts[h.ID] = h
 				}
 			}
+			a.mu.Unlock()
 			if ms, found, err := st.LoadMiniWindowState(); err == nil && found {
 				a.mu.Lock()
 				a.miniAlwaysOnTop = ms.AlwaysOnTop
@@ -134,7 +138,9 @@ func (a *App) ServiceStartup(ctx context.Context, _ application.ServiceOptions) 
 	}
 
 	if a.store == nil {
+		a.mu.Lock()
 		a.config = model.DefaultScanConfig()
+		a.mu.Unlock()
 		if dbErr != nil {
 			fmt.Fprintf(os.Stderr, "lan-radar: failed to open SQLite store: %v\n", dbErr)
 			go func(msg string) {
@@ -146,16 +152,23 @@ func (a *App) ServiceStartup(ctx context.Context, _ application.ServiceOptions) 
 
 	// Sync UI switch with actual OS autostart state if readable.
 	if enabled, err := autostart.IsEnabled(); err == nil {
+		a.mu.Lock()
 		a.config.LaunchAtLogin = enabled
+		a.mu.Unlock()
 	}
 
 	// Auto-populate default CIDR from local active interface if unset.
-	if a.config.CIDR == "" {
+	a.mu.Lock()
+	cidrEmpty := a.config.CIDR == ""
+	a.mu.Unlock()
+	if cidrEmpty {
+		defaultCIDR := "192.168.1.0/24"
 		if ifaces, err := network.ListInterfaces(); err == nil && len(ifaces) > 0 {
-			a.config.CIDR = ifaces[0].CIDR
-		} else {
-			a.config.CIDR = "192.168.1.0/24"
+			defaultCIDR = ifaces[0].CIDR
 		}
+		a.mu.Lock()
+		a.config.CIDR = defaultCIDR
+		a.mu.Unlock()
 	}
 
 	a.updateTrayStatus()
@@ -446,8 +459,11 @@ func (a *App) emitEvent(name string, data interface{}) {
 }
 
 func (a *App) opCtx() context.Context {
-	if a.ctx != nil {
-		return a.ctx
+	a.mu.Lock()
+	ctx := a.ctx
+	a.mu.Unlock()
+	if ctx != nil {
+		return ctx
 	}
 	return context.Background()
 }
@@ -808,6 +824,7 @@ func (a *App) DeepScanHost(hostID, preset, customPorts string) (model.Host, erro
 	}
 	a.emitEvent("hosts:updated", allHosts)
 	a.emitEvent("summary:updated", a.GetSummary())
+	a.updateTrayStatus()
 	return cur, nil
 }
 
@@ -846,13 +863,19 @@ func (a *App) ToggleHostPin(hostID string) (model.Host, error) {
 		a.mu.Unlock()
 		return model.Host{}, fmt.Errorf("找不到主機 %s", hostID)
 	}
+	prev := h
 	h.Pinned = !h.Pinned
 	a.hosts[hostID] = h
 	allHosts := a.sortedHostsLocked()
 	a.mu.Unlock()
 
 	if a.store != nil {
-		_ = a.store.UpdateHostMeta(hostID, h.CustomName, h.Note, string(h.CustomDeviceType), h.Trusted, h.Pinned)
+		if err := a.store.UpdateHostMeta(hostID, h.CustomName, h.Note, string(h.CustomDeviceType), h.Trusted, h.Pinned); err != nil {
+			a.mu.Lock()
+			a.hosts[hostID] = prev
+			a.mu.Unlock()
+			return prev, err
+		}
 	}
 	a.emitEvent("hosts:updated", allHosts)
 	return h, nil
@@ -878,6 +901,7 @@ func (a *App) ClearOfflineHosts() (int, error) {
 	}
 	a.emitEvent("hosts:updated", allHosts)
 	a.emitEvent("summary:updated", a.GetSummary())
+	a.updateTrayStatus()
 	return removed, nil
 }
 
@@ -1021,6 +1045,7 @@ func (a *App) DeleteHost(hostID string) error {
 	}
 	a.emitEvent("hosts:updated", allHosts)
 	a.emitEvent("summary:updated", a.GetSummary())
+	a.updateTrayStatus()
 	return nil
 }
 
@@ -1120,6 +1145,7 @@ func (a *App) RefreshWANHeartbeat() wan.Heartbeat {
 	a.wanHeartbeat = hb
 	a.mu.Unlock()
 	a.emitEvent("wan:heartbeat", hb)
+	a.updateTrayStatus()
 	return hb
 }
 

@@ -16,6 +16,23 @@ type screenBounds struct {
 	Height int
 }
 
+func isPosOnScreens(x, y, negMargin, posMargin int, screens []screenBounds) bool {
+	if len(screens) == 0 {
+		return x >= 0 && x <= 3840 && y >= 0 && y <= 2160
+	}
+	if len(screens) == 1 {
+		return x >= -negMargin && x <= screens[0].Width-posMargin &&
+			y >= -negMargin && y <= screens[0].Height-posMargin
+	}
+	var sumW, sumH int
+	for _, s := range screens {
+		sumW += s.Width
+		sumH += s.Height
+	}
+	return x >= -sumW && x <= sumW-posMargin &&
+		y >= -sumH && y <= sumH-posMargin
+}
+
 // validateWindowState sanitizes persisted window geometry against current monitors.
 // When usePos is false, the caller should center the window instead of restoring X/Y.
 func validateWindowState(ws model.WindowState, screens []screenBounds) (width, height int, usePos bool, x, y int, maximised bool) {
@@ -54,24 +71,7 @@ func validateWindowState(ws model.WindowState, screens []screenBounds) (width, h
 	if !ws.HasPos || ws.X <= minimizedCoordGuard || ws.Y <= minimizedCoordGuard {
 		return width, height, false, 0, 0, maximised
 	}
-
-	validPos := false
-	switch len(screens) {
-	case 0:
-		validPos = ws.X >= 0 && ws.X <= 3840 && ws.Y >= 0 && ws.Y <= 2160
-	case 1:
-		validPos = ws.X >= -50 && ws.X <= screens[0].Width-100 &&
-			ws.Y >= -50 && ws.Y <= screens[0].Height-100
-	default:
-		var sumW, sumH int
-		for _, s := range screens {
-			sumW += s.Width
-			sumH += s.Height
-		}
-		validPos = ws.X >= -sumW && ws.X <= sumW-100 &&
-			ws.Y >= -sumH && ws.Y <= sumH-100
-	}
-	if !validPos {
+	if !isPosOnScreens(ws.X, ws.Y, 50, 100, screens) {
 		return width, height, false, 0, 0, maximised
 	}
 	return width, height, true, ws.X, ws.Y, maximised
@@ -82,23 +82,7 @@ func validateMiniWindowPosition(ms model.MiniWindowState, screens []screenBounds
 	if !ms.HasPos || ms.X <= minimizedCoordGuard || ms.Y <= minimizedCoordGuard {
 		return false, 0, 0
 	}
-	validPos := false
-	switch len(screens) {
-	case 0:
-		validPos = ms.X >= 0 && ms.X <= 3840 && ms.Y >= 0 && ms.Y <= 2160
-	case 1:
-		validPos = ms.X >= -40 && ms.X <= screens[0].Width-80 &&
-			ms.Y >= -40 && ms.Y <= screens[0].Height-80
-	default:
-		var sumW, sumH int
-		for _, s := range screens {
-			sumW += s.Width
-			sumH += s.Height
-		}
-		validPos = ms.X >= -sumW && ms.X <= sumW-80 &&
-			ms.Y >= -sumH && ms.Y <= sumH-80
-	}
-	if !validPos {
+	if !isPosOnScreens(ms.X, ms.Y, 40, 80, screens) {
 		return false, 0, 0
 	}
 	return true, ms.X, ms.Y

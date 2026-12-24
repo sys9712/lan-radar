@@ -196,7 +196,9 @@ export function App() {
 
         if (cfg.scanOnStartup && cfg.cidr && !didAutoScanRef.current) {
           didAutoScanRef.current = true;
-          void api.startScan(cfg.cidr, cfg.portPreset, cfg.customPorts).catch(() => {});
+          void api
+            .startScan(cfg.cidr, cfg.portPreset, cfg.customPorts)
+            .catch((err) => pushToast('無法啟動自動掃描', String(err)));
         }
       } catch (err) {
         pushToast('初始化失敗', String(err));
