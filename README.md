@@ -13,6 +13,23 @@
 - **可信任白名單與變動告警**：以 MAC 為主鍵追蹤裝置與自訂備註，支援一鍵信任白名單與陌生設備高亮警示；定時自動掃描可偵測 `NEW_DEVICE`、`IP_CHANGED`、`HOST_OFFLINE`、`HOST_ONLINE`、`PORT_OPENED`、`PORT_CLOSED` 並透過程式內與 OS 原生桌面通知提醒。
 - **報表匯出**：一鍵匯出 CSV / JSON 內網資產與狀態報表。
 
+## Linux 安裝與執行期依賴
+
+Wails v3 預設使用 **GTK4 + WebKitGTK 6.0**，部分發行版（例如 Linux Mint 27）預設未預裝 `libwebkitgtk-6.0-4`。
+
+- **使用 `.deb` 安裝（建議）**：CI 建置產物（`lan-radar-linux-amd64`）內含自動偵測並宣告依賴的 `.deb` 套件，安裝時會自動補齊所需函式庫並註冊桌面捷徑與圖示：
+  ```bash
+  sudo apt update
+  sudo apt install ./lan-radar_*_amd64.deb
+  ```
+- **直接執行免安裝執行檔**：若啟動時出現 `error while loading shared libraries: libwebkitgtk-6.0.so.4` 或 `libjavascriptcoregtk-6.0.so.1 => not found`，請先手動安裝執行期依賴：
+  ```bash
+  sudo apt update
+  sudo apt install -y libwebkitgtk-6.0-4 libjavascriptcoregtk-6.0-1 libgtk-4-1 libsoup-3.0-0
+  chmod +x ./lan-radar
+  ./lan-radar
+  ```
+
 ## 本機開發與建置
 
 ### 前置需求

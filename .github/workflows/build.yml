@@ -82,6 +82,70 @@ jobs:
           mkdir -p build/bin
           go build -tags production -ldflags="${{ matrix.ldflags }}" -o "${{ matrix.output }}" .
 
+      - name: Package Linux .deb
+        if: runner.os == 'Linux'
+        run: |
+          set -euo pipefail
+          if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
+            VERSION="${GITHUB_REF_NAME#v}"
+          else
+            BASE_VER="$(node -p "require('./frontend/package.json').version")"
+            VERSION="${BASE_VER}+${GITHUB_SHA::7}"
+          fi
+          BIN_PATH="${PWD}/build/bin/lan-radar"
+          WORK_DIR="$(mktemp -d)"
+          trap 'rm -rf "$WORK_DIR"' EXIT
+
+          mkdir -p "$WORK_DIR/debian"
+          cat > "$WORK_DIR/debian/control" <<'EOF'
+          Source: lan-radar
+
+          Package: lan-radar
+          Architecture: amd64
+          EOF
+
+          DEPS="$(cd "$WORK_DIR" && dpkg-shlibdeps -O -e"$BIN_PATH" | sed 's/^shlibs:Depends=//')"
+          if [[ -z "$DEPS" ]]; then
+            echo "ERROR: dpkg-shlibdeps returned empty Depends" >&2
+            exit 1
+          fi
+
+          PKG_DIR="$WORK_DIR/pkg"
+          install -Dm755 "$BIN_PATH" "$PKG_DIR/usr/bin/lan-radar"
+          install -Dm644 frontend/public/appicon.png "$PKG_DIR/usr/share/icons/hicolor/256x256/apps/lan-radar.png"
+          mkdir -p "$PKG_DIR/usr/share/applications" "$PKG_DIR/DEBIAN"
+
+          cat > "$PKG_DIR/usr/share/applications/lan-radar.desktop" <<'EOF'
+          [Desktop Entry]
+          Type=Application
+          Name=LAN Radar
+          Comment=Cross-platform LAN network scanner and network toolbox
+          Exec=/usr/bin/lan-radar
+          Icon=lan-radar
+          Terminal=false
+          Categories=Network;Utility;
+          StartupWMClass=lan-radar
+          EOF
+          chmod 644 "$PKG_DIR/usr/share/applications/lan-radar.desktop"
+
+          cat > "$PKG_DIR/DEBIAN/control" <<EOF
+          Package: lan-radar
+          Version: ${VERSION}
+          Section: net
+          Priority: optional
+          Architecture: amd64
+          Maintainer: LAN Radar <https://github.com/sys9712/lan-radar>
+          Depends: ${DEPS}
+          Description: Cross-platform LAN network scanner and network toolbox
+           LAN Radar scans local networks without Nmap, Npcap, or root privileges,
+           and provides device monitoring, network mapping, and diagnostic tools.
+          EOF
+
+          DEB_OUT="build/bin/lan-radar_${VERSION}_amd64.deb"
+          dpkg-deb --root-owner-group --build "$PKG_DIR" "$DEB_OUT"
+          dpkg-deb --info "$DEB_OUT"
+          dpkg-deb --contents "$DEB_OUT"
+
       - name: Upload Build Artifact
         uses: actions/upload-artifact@v4
         with:
